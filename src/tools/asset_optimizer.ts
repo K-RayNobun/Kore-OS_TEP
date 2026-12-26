@@ -11,13 +11,17 @@ import { ALLOWED_ROOTS, validateAndResolvePath } from "../utils/security_guard.j
 
 const execFileAsync = promisify(execFile);
 
+/** Profile names of the tool, mapped to the file suffix and to the FFmpeg profile builder. */
+
+
 export class AssetOptimizer {
-    public optimize(input: string, output: string): void {
+    /** Resolves with the FFmpeg stderr stream; rejects when FFmpeg is missing or fails. */
+    public optimize(input: string, output: string): Promise<string> {
         const args = ['-i', input, '-vcodec', 'libx264', '-crf', '23', output];
         if (!CommandValidator.validateFFmpegArgs(args)) {
-            throw new Error("Invalid FFmpeg profile");
+            return Promise.reject(new Error("Invalid FFmpeg profile"));
         }
-        execFile("ffmpeg", args, { timeout: 60000 });
+        return execFileAsync("ffmpeg", args, { timeout: 60000 }).then(({ stderr }) => stderr);
     }
 }
 
@@ -48,7 +52,7 @@ export function registerAssetOptimizerTool(server: McpServer) {
         const outputFile = path.join(resolvedOutDir, `${baseName}_${platform}${ext}`);
 
         const ffmpegArgs = getFfmpegArgsForProfile(
-          platform as "instagram_reels" | "facebook_feed" | "standard_image",
+          platform,
           resolvedInput,
           outputFile
         );

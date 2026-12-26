@@ -11,8 +11,10 @@ home/elo/workspace/
 home/elo/.local/
 home/elo/.cache/
 
-# Tests
-tests/
+# Tests — les sources des tests sont versionnées ; seuls les artefacts d'exécution sont ignorés
+tests/**/*.tmp
+tests/**/tasks.db*
+tests/**/__pycache__/
 
 # Environment
 .env

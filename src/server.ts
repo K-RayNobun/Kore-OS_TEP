@@ -282,9 +282,14 @@ fastify.post("/api/v1/budget/refill", async (request, reply) => {
   if (!Number.isFinite(tokens) || tokens <= 0 || tokens > 1_000_000_000) {
     return reply.status(400).send({ status: "error", message: "tokens must be a positive number" });
   }
-  budgetPool.refill(tokens);
-  broadcastBudgetUpdate();
-  return { status: "ok", remaining: budgetPool.remaining(), totalAllocated: budgetPool.getTotalAllocated() };
+  // The engine owns the pool: the refill is forwarded to it and the new state comes
+  // back as a budget_update frame. The gateway never inflates its own copy.
+  try {
+    await sendIpcFrame(JSON.stringify({ type: "budget_refill", payload: { tokens } }));
+  } catch {
+    return reply.status(503).send({ status: "error", message: "Engine unavailable, refill not applied" });
+  }
+  return { status: "ok", requested: tokens, remaining: budgetPool.remaining(), totalAllocated: budgetPool.getTotalAllocated() };
 });
 
 fastify.get("/api/v1/budget/status", async () => {
@@ -1020,9 +1025,11 @@ function handleIpcFrame(frame: any): void {
       forward(interventionClients);
       broadcastMissionUpdate();
       return;
-    case "budget_update":
-      sendToAll(interventionClients, { ...frame });
+    case "budget_update": {
+      // Mirror the engine's pool, then publish it with the gateway's own burn rate and ceiling.
+      if (budgetPool.applyDto((frame.payload as any)?.pool)) broadcastBudgetUpdate();
       return;
+    }
     case "artifact_manifest": {
       const payload = frame.payload as any;
       if (payload && typeof payload.id === "string" && typeof payload.mission_id === "string") {

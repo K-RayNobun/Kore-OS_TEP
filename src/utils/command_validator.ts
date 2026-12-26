@@ -1,6 +1,6 @@
 // src/utils/command_validator.ts
 
-export type OptimizeProfile = "instagram_reels" | "facebook_feed" | "standard_image";
+export type OptimizeProfile = "instagram_reels" | "facebook_feed" | "linkedin_document" | "standard_image";
 
 export const getFfmpegArgsForProfile = (profile: OptimizeProfile, input: string, output: string): string[] => {
   const baseArgs = ["-y", "-i", input];
@@ -10,6 +10,9 @@ export const getFfmpegArgsForProfile = (profile: OptimizeProfile, input: string,
       return [...baseArgs, "-c:v", "libx264", "-crf", "23", "-vf", "crop=ih*(9/16):ih,scale=1080:-2", output];
     case "facebook_feed":
       return [...baseArgs, "-c:v", "libx264", "-b:v", "2M", "-vf", "scale=1080:-2", output];
+    case "linkedin_document":
+      // Square 1080x1080 H.264, the format accepted for LinkedIn document ads.
+      return [...baseArgs, "-c:v", "libx264", "-crf", "23", "-vf", "scale=1080:1080:force_original_aspect_ratio=increase,crop=1080:1080", output];
     case "standard_image":
       return [...baseArgs, "-vf", "scale='min(1080,iw)':-1", output];
     default:

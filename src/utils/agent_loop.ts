@@ -12,6 +12,11 @@ import { buildExecutionLog, writeExecutionLog, type MicroStep } from "./executio
 import type { Broadcaster } from "./ipc_pipe.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { ALLOWED_ROOTS } from "./security_guard.js";
+
+/** After this many unreadable model replies in a row the task is stopped instead of retrying blindly. */
+const MAX_CONSECUTIVE_PARSE_FAILURES = 3;
+const WORKSPACE_SRC = path.join(ALLOWED_ROOTS.WORKSPACE, "src");
 
 export interface Mission {
   id: string;
@@ -86,7 +91,8 @@ export class AgentLoop {
 
   async executeMission(prompt: string, missionIdOverride?: string): Promise<AgentLoopResult> {
     const overallStart = Date.now();
-    console.error("[AGENT_LOOP] executeMission START", { prompt, missionIdOverride });
+    // The prompt is operator input: it is stored in the mission row, not printed.
+    console.error("[AGENT_LOOP] executeMission START", { missionId: missionIdOverride });
     const reformulator = new PromptReformulator();
     const reformulated: ReformulatedPrompt = reformulator.reformulate(prompt, missionIdOverride);
     console.error("[AGENT_LOOP] reformulate DONE", { status: reformulated.status, mission_id: reformulated.mission_id, tool_chain_length: reformulated.tool_chain?.length ?? 0 });
@@ -123,45 +129,69 @@ export class AgentLoop {
 
     const microSteps: MicroStep[] = [];
 
+    // The mission status reflects what its tasks did; a mission whose tasks failed is not a success.
+    let completedTasks = 0;
+    let cancelled = false;
+    const taskOutcomes: string[] = [];
+
     for (let taskIndex = 0; taskIndex < tasks.length; taskIndex++) {
+      if (isMissionAborted(missionId)) {
+        clearMissionAbort(missionId);
+        cancelled = true;
+        break;
+      }
       const task = tasks[taskIndex]!;
       const taskId = task.id || dbHelper.createTask(task.description);
       const taskState = await createTaskState(taskId, missionId);
       await this.reporter.updateTaskStatus(taskId, "RUNNING");
 
-      console.error("[AGENT_LOOP] task START", { taskId, description: task.description });
+      console.error("[AGENT_LOOP] task START", { taskId });
 
       this.ipcBroadcaster?.({ type: "task_start", payload: { task_id: taskId, mission_id: missionId, description: task.description } });
 
       const retryEvents: RetryEvent[] = [];
 
       const result = await this.runTaskLoop(missionId, taskId, task.description, taskState, microSteps, retryEvents);
-      console.error("[AGENT_LOOP] task END", { taskId, completed: result.completed });
+      console.error("[AGENT_LOOP] task END", { taskId, completed: result.completed, cancelled: Boolean(result.cancelled) });
 
+      const outcome = result.completed ? "done" : result.cancelled ? "cancelled" : `failed after ${this.maxStepsPerTask} steps without completion`;
+      taskOutcomes.push(`- Task ${taskIndex + 1}: ${outcome}`);
       if (result.completed) {
+        completedTasks++;
         await this.reporter.updateTaskStatus(taskId, "DONE");
       } else {
-        await this.reporter.updateTaskStatus(taskId, "FAILED");
+        cancelled = cancelled || Boolean(result.cancelled);
+        await this.reporter.updateTaskStatus(taskId, result.cancelled ? "CANCELLED" : "FAILED");
+        if (result.cancelled) break;
       }
     }
 
-    const executiveSummary = `Mission ${missionId} completed. All tasks processed.`;
+    const missionStatus = cancelled ? "CANCELLED" : completedTasks === tasks.length ? "COMPLETED" : "FAILED";
+    const progress = `${completedTasks}/${tasks.length} tasks done`;
+    const executiveSummary = cancelled
+      ? `Mission ${missionId} stopped by the operator: ${progress}.\n${taskOutcomes.join("\n")}`
+      : missionStatus === "COMPLETED"
+        ? `Mission ${missionId} completed: ${progress}.`
+        : `Mission ${missionId} finished with failures: ${progress}.\n${taskOutcomes.join("\n")}`;
     await this.reporter.writeExecutiveSummary(missionId, executiveSummary);
-
-    console.error("[AGENT_LOOP] executeMission COMPLETED", { missionId, totalDurationMs: Date.now() - overallStart });
-    dbHelper.updateMissionStatus(missionId, "COMPLETED", new Date().toISOString());
 
     const completedAt = new Date().toISOString();
     const totalDurationMs = Date.now() - overallStart;
+    console.error("[AGENT_LOOP] executeMission END", { missionId, status: missionStatus, completedTasks, totalTasks: tasks.length, totalDurationMs });
 
-    this.ipcBroadcaster?.({ type: "mission_complete", payload: { mission_id: missionId, status: "COMPLETED", total_duration_ms: totalDurationMs } });
-    this.stateBroadcaster?.({ state: "COMPLETED", mission_id: missionId });
+    // A paused mission keeps its status until the operator resumes it; the orchestrator owns that case.
+    if (dbHelper.getMissionQueueEntry(missionId)?.status !== "PAUSED") {
+      dbHelper.updateMissionStatus(missionId, missionStatus, completedAt);
+    }
+
+    this.ipcBroadcaster?.({ type: "mission_complete", payload: { mission_id: missionId, status: missionStatus, total_duration_ms: totalDurationMs } });
+    this.stateBroadcaster?.({ state: missionStatus, mission_id: missionId });
 
     try {
       const log = await buildExecutionLog({
         missionId,
         prompt,
-        status: "COMPLETED",
+        status: missionStatus,
         startedAt: new Date(overallStart).toISOString(),
         completedAt,
         totalDurationMs,
@@ -176,8 +206,9 @@ export class AgentLoop {
 
     return {
       missionId,
-      completed: true,
-      summary: executiveSummary
+      completed: missionStatus === "COMPLETED",
+      summary: executiveSummary,
+      cancelled
     };
   }
 
@@ -243,13 +274,15 @@ Emits ONLY valid JSON:
   ): Promise<{ completed: boolean; cancelled?: boolean }> {
     let state = initialState;
     let steps = 0;
+    let consecutiveParseFailures = 0;
 
     while (steps < this.maxStepsPerTask) {
       steps++;
       if (isMissionAborted(missionId)) {
         console.error("[AGENT_LOOP] Abort requested for mission", { missionId });
-        this.ipcBroadcaster?.({ type: "interruption", payload: { mission_id: missionId, reason: "operator_cancel" } });
-        this.stateBroadcaster?.({ state: "CANCELLED", mission_id: missionId });
+        const stopState = dbHelper.getMissionQueueEntry(missionId)?.status === "PAUSED" ? "PAUSED" : "CANCELLED";
+        this.ipcBroadcaster?.({ type: "interruption", payload: { mission_id: missionId, reason: stopState === "PAUSED" ? "operator_pause" : "operator_cancel" } });
+        this.stateBroadcaster?.({ state: stopState, mission_id: missionId });
         clearMissionAbort(missionId);
         return { completed: false, cancelled: true };
       }
@@ -258,14 +291,14 @@ Emits ONLY valid JSON:
       let skeletonInjection: MicroStep["skeleton_injection"] = undefined;
       if (steps === 1) {
         try {
-          const params: SysInspectParams = { mode: "skeleton", targetPath: "/home/elo/workspace/src" };
+          const params: SysInspectParams = { mode: "skeleton", targetPath: WORKSPACE_SRC };
           const skeleton = await sysInspect(params);
           const cacheHit = (skeleton as any).cache_hit || false;
           skeletonInjection = {
             attempted: true,
             success: true,
             cache_hit: cacheHit,
-            target_path: params.targetPath || "/home/elo/workspace/src",
+            target_path: params.targetPath || WORKSPACE_SRC,
             truncated_length: JSON.stringify(skeleton).substring(0, 2000).length,
             files_indexed: (skeleton as any).imports?.length || 0
           };
@@ -274,7 +307,7 @@ Emits ONLY valid JSON:
             attempted: true,
             success: false,
             cache_hit: false,
-            target_path: "/home/elo/workspace/src",
+            target_path: WORKSPACE_SRC,
             truncated_length: 0,
             files_indexed: 0
           };
@@ -328,14 +361,24 @@ Emits ONLY valid JSON:
           action: parsed.action ?? null,
           parameters: parsed.parameters || {}
         };
+        if (typeof parsed.thought !== "string" || (parsed.action !== undefined && parsed.action !== null && typeof parsed.action !== "string")) {
+          throw new SyntaxError('expected {"thought": string, "action": string|null, "parameters": object}');
+        }
+        consecutiveParseFailures = 0;
         decisionParsing = {
           success: true,
           sanitized_text: sanitized.substring(0, 1000) + (sanitized.length > 1000 ? "..." : ""),
           parsed_decision: parsed
         };
       } catch (parseError: any) {
+        consecutiveParseFailures++;
+        const remaining = MAX_CONSECUTIVE_PARSE_FAILURES - consecutiveParseFailures;
+        // The corrective message is written to the task state, which is shown to the model at the next step.
         decision = {
-          thought: rawResponseText,
+          thought: `[FORMAT ERROR] Your previous reply was not the expected JSON object (${parseError.message || String(parseError)}). `
+            + (remaining > 0
+              ? `Reply ONLY with JSON: {"thought": "...", "action": "<action name or null>", "parameters": {}}. Attempts left: ${remaining}.`
+              : "The task is stopped after repeated unreadable replies."),
           action: null,
           parameters: {}
         };
@@ -343,8 +386,16 @@ Emits ONLY valid JSON:
           success: false,
           sanitized_text: rawResponseText.replace(/```json/g, "").replace(/```/g, "").trim().substring(0, 1000),
           parsed_decision: null,
-          parse_error: parseError.message || String(parseError)
-        };
+          parse_error: parseError.message || String(parseError),
+          parse_failures_in_a_row: consecutiveParseFailures
+        } as any;
+      }
+
+      if (decisionParsing && !decisionParsing.success && consecutiveParseFailures >= MAX_CONSECUTIVE_PARSE_FAILURES) {
+        await this.reporter.recordDecision(missionId, taskId, decision);
+        await this.reporter.updateTaskStateFile(taskId, decision, null);
+        console.error("[AGENT_LOOP] Task stopped: unreadable model replies", { taskId, failures: consecutiveParseFailures });
+        return { completed: false };
       }
 
       const completionSignal = detectCompletionSignal(decision.thought);
@@ -353,8 +404,9 @@ Emits ONLY valid JSON:
       let validationPhase: MicroStep["validation_phase"] = undefined;
       if (decision.action) {
         const schemaName = SCHEMA_NAME_MAP[decision.action];
+        // Parameters are validated by the tool's own schema at execution; here only the action name is known.
         validationPhase = {
-          status: "passed",
+          status: schemaName ? "known_action" : "unknown_action",
           validated_action: decision.action,
           schema_used: schemaName || "unknown"
         };
@@ -424,7 +476,7 @@ Emits ONLY valid JSON:
         output_tokens: this.outputTokens
       };
       if (this.startedAt) {
-        telemetryPayload.burn_rate = this.outputTokens / ((Date.now() - this.startedAt) / 1000);
+        telemetryPayload.burn_rate = (this.outputTokens / ((Date.now() - this.startedAt) / 1000)) * 60;
       }
       this.ipcBroadcaster?.({ type: "thinking", payload: telemetryPayload });
 
@@ -492,9 +544,11 @@ Emits ONLY valid JSON:
 
       if (observation && observation.status === "SUCCESS") {
         const writeStart = Date.now();
+        // The report records what the tool actually returned, never a canned success sentence.
+        const toolOutput = typeof observation.output === "string" ? observation.output : JSON.stringify(observation.output ?? "");
         const writeResult = decision.action === "WRITE_EXECUTIVE_REPORT"
-          ? await this.reporter.writeExecutiveSummary(missionId, `Generated social media content for campaign ${taskDescription}`)
-          : await this.reporter.writeTechnicalReport(missionId, `Tool ${decision.action} completed successfully for task ${taskId}.`);
+          ? await this.reporter.writeExecutiveSummary(missionId, toolOutput.slice(0, 4000) || `Tool ${decision.action} completed for task ${taskId}.`)
+          : await this.reporter.writeTechnicalReport(missionId, `Tool ${decision.action} completed for task ${taskId}.\n\n${toolOutput.slice(0, 2000)}`);
         const writeDuration = Date.now() - writeStart;
         this.emitArtifact(missionId, path.basename(writeResult.path), writeResult.path, fs.statSync(writeResult.path).size, "text/markdown");
 
@@ -526,7 +580,7 @@ Emits ONLY valid JSON:
         output_tokens: this.outputTokens
       };
       if (this.startedAt) {
-        executionTelemetry.burn_rate = this.outputTokens / ((Date.now() - this.startedAt) / 1000);
+        executionTelemetry.burn_rate = (this.outputTokens / ((Date.now() - this.startedAt) / 1000)) * 60;
       }
       this.ipcBroadcaster?.({ type: "tool_execution", payload: executionTelemetry });
 

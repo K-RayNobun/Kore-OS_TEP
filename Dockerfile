@@ -60,12 +60,24 @@ COPY package*.json ./
 # ---------------------------------------------------------
 # Set absolute boundaries so that the low-privilege user can read/write 
 # inside its own spaces, while explicitly sealing off session storage (chmod 700).
-RUN chown -R elo:elo /home/elo && \
+RUN mkdir -p /home/elo/data/reports/missions /home/elo/data/kore-vault && \
+    chown -R elo:elo /home/elo && \
     chown -R elo:elo /usr/src/app && \
     chown -R elo:elo /tmp && \
     chmod 755 /home/elo/workspace && \
     chmod 755 /home/elo/data && \
     chmod 700 /home/elo/.local/share/browser-context
+
+# Entrypoint (gateway + engine) and healthcheck script
+COPY ./docker /docker
+RUN chmod 755 /docker/entrypoint.sh /docker/healthcheck.sh
+
+# Runtime configuration: token is supplied at run time (-e KORE_CORE_TOKEN=...), never baked in.
+ENV KORE_DB_PATH=/home/elo/data/tasks.db \
+    KORE_REPORTS_PATH=/home/elo/data/reports/missions \
+    KORE_VAULT_DIR=/home/elo/data/kore-vault \
+    GATEWAY_PORT=3000 \
+    GATEWAY_HOST=0.0.0.0
 
 # Drop down to the secure user space permanently.
 # No tool execution or subprocess spawned by the LLM can escape this context.
@@ -79,10 +91,11 @@ EXPOSE 3000
 
 # Production runtime notes (apply at docker run / compose level):
 #   --read-only
-#   --tmpfs /tmp:size=512m
+#   --tmpfs /tmp:size=512m,mode=1777
+#   -v kore-data:/home/elo/data            (database, vault, reports: the only writable volume)
 #   --security-opt no-new-privileges:true
 #   --cap-drop ALL --cap-add NET_BIND_SERVICE
 #   --security-opt seccomp=./docker/seccomp-profile.json
 #   --healthcheck CMD ["/docker/healthcheck.sh"]
 #   -v kore-marketing-metrics:/home/elo/data
-CMD ["node", "dist/index.js"]
+CMD ["/docker/entrypoint.sh"]

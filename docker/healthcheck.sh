@@ -2,14 +2,16 @@
 set -eu
 
 GATEWAY_URL="${GATEWAY_URL:-http://localhost:3000}"
-SOCK_PATH="/tmp/kore-os.sock"
+SOCK_PATH="${KORE_IPC_SOCKET:-/tmp/kore-os.sock}"
 DB_PATH="${KORE_DB_PATH:-/home/elo/data/tasks.db}"
+# /api/v1/health is the only public route: the check needs no token.
+HEALTH_PATH="/api/v1/health"
 
 check_http() {
   if command -v curl >/dev/null 2>&1; then
-    curl -sf -o /dev/null "${GATEWAY_URL}/api/v1/telemetry"
+    curl -sf -o /dev/null "${GATEWAY_URL}${HEALTH_PATH}"
   elif command -v wget >/dev/null 2>&1; then
-    wget -q -O /dev/null "${GATEWAY_URL}/api/v1/telemetry"
+    wget -q -O /dev/null "${GATEWAY_URL}${HEALTH_PATH}"
   else
     echo "healthcheck: neither curl nor wget available"
     exit 1

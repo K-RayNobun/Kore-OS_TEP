@@ -8,6 +8,12 @@ import { ALLOWED_ROOTS, validateAndResolvePath, sanitizeIngestedText } from "../
 
 const USER_DATA_DIR = "/home/elo/.local/share/browser-context";
 
+/** The mission id becomes part of a file name: anything but a safe identifier character is replaced. */
+export function sanitizeReportId(missionId: string): string {
+    const cleaned = String(missionId).replace(/[^A-Za-z0-9_.-]+/g, "_").replace(/^[.\-_]+/, "").slice(0, 100);
+    return cleaned || "unknown";
+}
+
 export class PlaybookCompiler {
     private baseDir: string;
 
@@ -20,18 +26,18 @@ export class PlaybookCompiler {
 
     private ensureDirectoryStructure() {
         ['technical', 'executive', 'scraped', 'reflection'].forEach(dir => {
-            fsSync.mkdirSync(path.join(this.baseDir, dir), { recursive: true });
+            fsSync.mkdirSync(path.join(this.baseDir, dir), { recursive: true, mode: 0o700 });
         });
     }
 
     public compileTechnicalReport(missionId: string, entry: string): string {
-        const filePath = path.join(this.baseDir, 'technical', `mission_${missionId}_technical.md`);
+        const filePath = path.join(this.baseDir, 'technical', `mission_${sanitizeReportId(missionId)}_technical.md`);
         fsSync.appendFileSync(filePath, `[${new Date().toISOString()}] ${entry}\n`);
         return filePath;
     }
 
     public updateExecutiveReport(missionId: string, summary: string): string {
-        const filePath = path.join(this.baseDir, 'executive', `mission_${missionId}_executive.md`);
+        const filePath = path.join(this.baseDir, 'executive', `mission_${sanitizeReportId(missionId)}_executive.md`);
         fsSync.writeFileSync(filePath, `# Executive Summary: ${missionId}\n\n${summary}`);
         return filePath;
     }

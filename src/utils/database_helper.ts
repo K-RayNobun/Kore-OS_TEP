@@ -572,7 +572,12 @@ export function createTaskSchedule(params: {
 }
 
 export function getEnabledTaskSchedules(): any[] {
-  return db.prepare("SELECT * FROM task_schedules WHERE enabled = 1 AND next_trigger_at <= datetime('now') ORDER BY next_trigger_at ASC").all();
+  // Trigger times are ISO strings written by the engine; the due test is done on parsed dates.
+  return db.prepare("SELECT * FROM task_schedules WHERE enabled = 1 ORDER BY next_trigger_at ASC").all()
+    .filter((row: any) => {
+      const dueAt = Date.parse(String(row.next_trigger_at ?? ""));
+      return Number.isFinite(dueAt) && dueAt <= Date.now();
+    });
 }
 
 export function getTaskScheduleById(id: number): any | undefined {
