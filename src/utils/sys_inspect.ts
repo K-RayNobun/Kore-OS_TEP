@@ -234,9 +234,7 @@ export class SysInspect {
       if (missionId) {
         decisions = dbHelper.getDecisionsByMission(missionId);
       } else {
-        const dbPath = process.env.KORE_DB_PATH || "/home/elo/data/tasks.db";
-        const db = Database(dbPath);
-        decisions = db.prepare("SELECT * FROM decisions ORDER BY id ASC").all();
+        decisions = dbHelper.getRecentDecisions(500).reverse();
       }
       for (const d of decisions) {
         if (pattern && d.thought.toLowerCase().includes(pattern.toLowerCase())) {
@@ -249,14 +247,32 @@ export class SysInspect {
     }
   }
 
-  private async readDb(query: string, params?: any[]): Promise<ReadDbResult> {
+  /**
+   * Read-only SQL for the agent. The statement must be a single SELECT (or WITH … SELECT),
+   * runs on a read-only connection that is always closed, and is capped in rows.
+   */
+  private async readDb(query: string, params?: any[]): Promise<ReadDbResult & { error?: string }> {
+    let db: Database.Database | null = null;
     try {
-      const dbPath = process.env.KORE_DB_PATH || "/home/elo/data/tasks.db";
-      const db = Database(dbPath);
-      const results = db.prepare(query).all(...(params || []));
+      const statement = String(query ?? "").trim().replace(/;+\s*$/, "");
+      if (!/^(select|with)\b/i.test(statement) || /;/.test(statement)) {
+        return { results: [], error: "Only a single SELECT statement is allowed." };
+      }
+      if (/\b(attach|detach|pragma|insert|update|delete|drop|alter|create|vacuum|reindex|load_extension)\b/i.test(statement.slice(6))) {
+        return { results: [], error: "Statement contains a forbidden keyword." };
+      }
+      const dbPath = process.env.KORE_DB_PATH || join(process.cwd(), "data", "tasks.db");
+      db = new Database(dbPath, { readonly: true, fileMustExist: true });
+      const stmt = db.prepare(`${statement} LIMIT 500`);
+      if (params && !Array.isArray(params)) {
+        return { results: [], error: "params must be an array." };
+      }
+      const results = stmt.all(...(params || []));
       return { results };
     } catch (error: any) {
-      return { results: [] };
+      return { results: [], error: `read_db failed: ${error.message}` };
+    } finally {
+      try { db?.close(); } catch {}
     }
   }
 

@@ -7,6 +7,37 @@ import { sanitizeIngestedText, validateAndResolvePath, ALLOWED_ROOTS } from "../
 import { validateRemoteUrl } from "../utils/network_guard.js";
 import { SessionManager } from "../utils/session_manager.js";
 import path from "node:path";
+import * as fsSync from "node:fs";
+import { NetworkGuard } from "../utils/network_guard.js";
+
+/** Keeps a file name usable as a single path component (no separators, no traversal). */
+function sanitizeFileName(name: string): string {
+  const cleaned = name.replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 120);
+  return cleaned || "screenshot";
+}
+
+const networkGuard = new NetworkGuard();
+
+/**
+ * Every request the page makes (sub-resources, redirects, fetch/XHR) is checked, so a public
+ * page cannot bounce the browser to an internal address after the initial URL was validated.
+ */
+async function guardPageNetwork(context: any): Promise<void> {
+  await context.route("**/*", async (route: any) => {
+    const requestUrl: string = route.request().url();
+    const isDocument = route.request().isNavigationRequest();
+    try {
+      if (isDocument) {
+        await networkGuard.validateUrlForToolAsync(requestUrl, "execute_browser_flow");
+      } else {
+        networkGuard.validateUrlForTool(requestUrl, "execute_browser_flow");
+      }
+      await route.continue();
+    } catch {
+      await route.abort("blockedbyclient");
+    }
+  });
+}
 
 export class BrowserAutomator {
     private sessionMgr = new SessionManager();
@@ -45,14 +76,16 @@ export class BrowserAutomator {
 
           try {
             const page = await context.newPage();
+            await guardPageNetwork(context);
             await page.goto(validatedUrl, { waitUntil: "domcontentloaded", timeout: 15000 });
 
             const pageTitle = await page.title();
 
             let screenshotPath = "none";
             if (screenshotName) {
-              const targetedPath = path.join("/home/elo/workspace/screenshots", `${screenshotName}.png`);
+              const targetedPath = path.join(ALLOWED_ROOTS.WORKSPACE, "screenshots", `${sanitizeFileName(screenshotName)}.png`);
               screenshotPath = validateAndResolvePath(targetedPath, ALLOWED_ROOTS.WORKSPACE);
+              fsSync.mkdirSync(path.dirname(screenshotPath), { recursive: true });
               await page.screenshot({ path: screenshotPath });
             }
 
@@ -105,14 +138,16 @@ export function registerBrowserAutomatorTool(server: McpServer) {
 
           try {
             const page = await context.newPage();
+            await guardPageNetwork(context);
             await page.goto(validatedUrl, { waitUntil: "domcontentloaded", timeout: 15000 });
 
             const pageTitle = await page.title();
 
             let screenshotPath = "none";
             if (screenshotName) {
-              const targetedPath = path.join("/home/elo/workspace/screenshots", `${screenshotName}.png`);
+              const targetedPath = path.join(ALLOWED_ROOTS.WORKSPACE, "screenshots", `${sanitizeFileName(screenshotName)}.png`);
               screenshotPath = validateAndResolvePath(targetedPath, ALLOWED_ROOTS.WORKSPACE);
+              fsSync.mkdirSync(path.dirname(screenshotPath), { recursive: true });
               await page.screenshot({ path: screenshotPath });
             }
 
