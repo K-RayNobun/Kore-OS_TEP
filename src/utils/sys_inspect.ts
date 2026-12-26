@@ -1,8 +1,9 @@
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import * as path from "node:path";
 import * as ts from "typescript";
 import Database from "better-sqlite3";
 import * as dbHelper from "./database_helper.js";
+import { ALLOWED_ROOTS, isPathInside } from "./security_guard.js";
 
 export interface SkeletonResult {
   imports: string[];
@@ -41,6 +42,90 @@ export interface SysInspectParams {
 
 const skeletonCache = new Map<string, { timestamp: number; result: SkeletonResult }>();
 const CACHE_TTL_MS = 120000; // 2 minutes
+// One entry used to be kept per folder and per page for ever.
+const CACHE_MAX_ENTRIES = 64;
+const MAX_FILES_PER_SKELETON = 50;
+const MAX_PAGE_SIZE = 50;
+const MAX_FILE_BYTES = 512 * 1024;
+const SKIPPED_DIRS = new Set(["node_modules", ".git", "dist", "build", ".cache"]);
+
+function cacheSkeleton(key: string, result: SkeletonResult): void {
+  const now = Date.now();
+  for (const [k, v] of skeletonCache) {
+    if (now - v.timestamp >= CACHE_TTL_MS) skeletonCache.delete(k);
+  }
+  while (skeletonCache.size >= CACHE_MAX_ENTRIES) {
+    const oldest = skeletonCache.keys().next().value;
+    if (oldest === undefined) break;
+    skeletonCache.delete(oldest);
+  }
+  skeletonCache.set(key, { timestamp: now, result });
+}
+
+/**
+ * The folder comes from the model: only the workspace, or a folder inside it, may be read.
+ * The comparison is made on real paths, so a symlink cannot lead somewhere else.
+ */
+function resolveTarget(targetPath: string): string {
+  const root = existsSync(ALLOWED_ROOTS.WORKSPACE) ? realpathSync(ALLOWED_ROOTS.WORKSPACE) : ALLOWED_ROOTS.WORKSPACE;
+  let target: string;
+  try {
+    target = realpathSync(path.resolve(targetPath));
+  } catch {
+    throw new Error(`Skeleton extraction failed: ${targetPath} cannot be read`);
+  }
+  if (!isPathInside(root, target)) {
+    throw new Error("Skeleton extraction failed: only the workspace or a folder inside it can be inspected");
+  }
+  return target;
+}
+
+function listSourceFiles(target: string): string[] {
+  // Dependencies and build output would dominate both the walk and the result.
+  return readdirSync(target, { recursive: true })
+    .filter((e): e is string => typeof e === "string" && e.endsWith(".ts")
+      && !e.split(/[\\/]/).some((segment) => SKIPPED_DIRS.has(segment)));
+}
+
+function parseSourceFile(fullPath: string, result: SkeletonResult): void {
+  let content: string;
+  try {
+    if (statSync(fullPath).size > MAX_FILE_BYTES) return;
+    content = readFileSync(fullPath, "utf8");
+  } catch {
+    return; // unreadable file: skipped
+  }
+  const sourceFile = ts.createSourceFile(fullPath, content, ts.ScriptTarget.Latest, true);
+  sourceFile.forEachChild((node) => {
+    if (ts.isImportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+      result.imports.push(node.moduleSpecifier.text);
+    }
+    if (ts.isClassDeclaration(node) && node.name) {
+      const methods = node.members
+        .filter(m => ts.isMethodDeclaration(m) && m.name)
+        .map(m => `${(m.name as ts.Identifier).text}()`);
+      result.classes.push({ name: node.name.text, methods });
+    }
+    if (ts.isInterfaceDeclaration(node)) {
+      const properties = node.members
+        .filter(m => ts.isPropertySignature(m) && m.name)
+        .map(m => `${(m.name as ts.Identifier).text}: any`);
+      result.interfaces.push({ name: node.name?.text || "Anonymous", properties });
+    }
+    if (ts.isFunctionDeclaration(node) && node.name) {
+      const params = node.parameters.map(p => (p.name as ts.Identifier).getText()).join(",");
+      result.functions.push({
+        name: node.name.text,
+        params,
+        return: node.type?.getText() || "void"
+      });
+    }
+  });
+}
+
+function emptySkeleton(): SkeletonResult {
+  return { imports: [], classes: [], interfaces: [], functions: [], cache_hit: false };
+}
 
 export class SysInspect {
   private cacheHits = 0;
@@ -56,10 +141,14 @@ export class SysInspect {
 
   async inspect(params: SysInspectParams): Promise<SkeletonResult | GrepLogsResult | ReadDbResult | AppendResult> {
     switch (params.mode) {
-      case "skeleton":
-        return this.extractSkeleton(params.targetPath || "/home/elo/workspace/src", params.pageSize || 10);
-      case "paged":
-        return this.extractPagedSkeleton(params.targetPath || "/home/elo/workspace/src", params.pageSize || 5, params.pageToken);
+      case "skeleton": {
+        const maxFiles = Math.min(Math.max(Number(params.pageSize) || 10, 1), MAX_FILES_PER_SKELETON);
+        return this.extractSkeleton(params.targetPath || path.join(ALLOWED_ROOTS.WORKSPACE, "src"), maxFiles);
+      }
+      case "paged": {
+        const pageSize = Math.min(Math.max(Number(params.pageSize) || 5, 1), MAX_PAGE_SIZE);
+        return this.extractPagedSkeleton(params.targetPath || path.join(ALLOWED_ROOTS.WORKSPACE, "src"), pageSize, params.pageToken);
+      }
       case "grep_logs":
         return this.grepLogs(params.pattern || "", params.missionId);
       case "read_db":
@@ -74,139 +163,50 @@ export class SysInspect {
     }
   }
 
-  private async extractSkeleton(targetPath: string, maxFiles: number = 10): Promise<SkeletonResult> {
-    const cacheKey = `${targetPath}:${maxFiles}`;
-    const cached = skeletonCache.get(cacheKey);
-    if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+  private cached(key: string): SkeletonResult | null {
+    const hit = skeletonCache.get(key);
+    if (hit && Date.now() - hit.timestamp < CACHE_TTL_MS) {
       this.cacheHits++;
-      return { ...cached.result, cache_hit: true };
+      return { ...hit.result, cache_hit: true };
     }
-
     this.cacheMisses++;
-    const result: SkeletonResult = {
-      imports: [],
-      classes: [],
-      interfaces: [],
-      functions: [],
-      cache_hit: false
-    };
+    return null;
+  }
 
-    try {
-      const entries = readdirSync(targetPath, { recursive: true });
-      const tsFiles = entries.filter(e => typeof e === "string" && e.endsWith(".ts")).slice(0, maxFiles);
+  private async extractSkeleton(targetPath: string, maxFiles: number = 10): Promise<SkeletonResult> {
+    const target = resolveTarget(targetPath);
+    const cacheKey = `${target}:${maxFiles}`;
+    const cached = this.cached(cacheKey);
+    if (cached) return cached;
 
-      for (const file of tsFiles) {
-        const fullPath = join(targetPath, file as string);
-        try {
-          const content = readFileSync(fullPath, "utf8");
-          const sourceFile = ts.createSourceFile(fullPath, content, ts.ScriptTarget.Latest, true);
-
-          sourceFile.forEachChild((node) => {
-            if (ts.isImportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
-              result.imports.push(node.moduleSpecifier.text);
-            }
-            if (ts.isClassDeclaration(node) && node.name) {
-              const methods = node.members
-                .filter(m => ts.isMethodDeclaration(m) && m.name)
-                .map(m => `${(m.name as ts.Identifier).text}()`);
-              result.classes.push({ name: node.name.text, methods });
-            }
-            if (ts.isInterfaceDeclaration(node)) {
-              const properties = node.members
-                .filter(m => ts.isPropertySignature(m) && m.name)
-                .map(m => `${(m.name as ts.Identifier).text}: any`);
-              result.interfaces.push({ name: node.name?.text || "Anonymous", properties });
-            }
-            if (ts.isFunctionDeclaration(node) && node.name) {
-              const params = node.parameters.map(p => (p.name as ts.Identifier).getText()).join(",");
-              result.functions.push({
-                name: node.name.text,
-                params,
-                return: node.type?.getText() || "void"
-              });
-            }
-          });
-
-        } catch {
-          // Skip files that can't be read
-        }
-      }
-
-      skeletonCache.set(cacheKey, { timestamp: Date.now(), result });
-      return this.enforceTokenCap(result);
-    } catch (error: any) {
-      throw new Error(`Skeleton extraction failed: ${error.message}`);
+    const result = emptySkeleton();
+    for (const file of listSourceFiles(target).slice(0, maxFiles)) {
+      parseSourceFile(path.join(target, file), result);
     }
+    cacheSkeleton(cacheKey, result);
+    return this.enforceTokenCap(result);
   }
 
   private async extractPagedSkeleton(targetPath: string, pageSize: number, pageToken?: string): Promise<SkeletonResult> {
-    const cacheKey = `${targetPath}:paged:${pageSize}:${pageToken || "start"}`;
-    const cached = skeletonCache.get(cacheKey);
-    if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
-      this.cacheHits++;
-      return { ...cached.result, cache_hit: true };
+    const target = resolveTarget(targetPath);
+    // A page token is an offset written by the previous call; anything else restarts from the top.
+    const startIdx = pageToken && /^\d{1,9}$/.test(pageToken) ? Number(pageToken) : 0;
+    const cacheKey = `${target}:paged:${pageSize}:${startIdx}`;
+    const cached = this.cached(cacheKey);
+    if (cached) return cached;
+
+    const result = emptySkeleton();
+    const files = listSourceFiles(target);
+    for (const file of files.slice(startIdx, startIdx + pageSize)) {
+      parseSourceFile(path.join(target, file), result);
     }
-
-    this.cacheMisses++;
-    const result: SkeletonResult = {
-      imports: [],
-      classes: [],
-      interfaces: [],
-      functions: [],
-      cache_hit: false
-    };
-
-    try {
-      const entries = readdirSync(targetPath, { recursive: true });
-      const tsFiles = entries.filter(e => typeof e === "string" && e.endsWith(".ts"));
-      const startIdx = pageToken ? parseInt(pageToken, 10) || 0 : 0;
-      const pageFiles = tsFiles.slice(startIdx, startIdx + pageSize);
-
-      for (const file of pageFiles) {
-        const fullPath = join(targetPath, file as string);
-        try {
-          const content = readFileSync(fullPath, "utf8");
-          const sourceFile = ts.createSourceFile(fullPath, content, ts.ScriptTarget.Latest, true);
-
-          sourceFile.forEachChild((node) => {
-            if (ts.isImportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
-              result.imports.push(node.moduleSpecifier.text);
-            }
-            if (ts.isClassDeclaration(node) && node.name) {
-              const methods = node.members
-                .filter(m => ts.isMethodDeclaration(m) && m.name)
-                .map(m => `${(m.name as ts.Identifier).text}()`);
-              result.classes.push({ name: node.name.text, methods });
-            }
-            if (ts.isInterfaceDeclaration(node)) {
-              const properties = node.members
-                .filter(m => ts.isPropertySignature(m) && m.name)
-                .map(m => `${(m.name as ts.Identifier).text}: any`);
-              result.interfaces.push({ name: node.name?.text || "Anonymous", properties });
-            }
-            if (ts.isFunctionDeclaration(node) && node.name) {
-              const params = node.parameters.map(p => (p.name as ts.Identifier).getText()).join(",");
-              result.functions.push({
-                name: node.name.text,
-                params,
-                return: node.type?.getText() || "void"
-              });
-            }
-          });
-
-        } catch {
-          // Skip files that can't be read
-        }
-      }
-
-      const capped = this.enforceTokenCap(result);
-      const nextToken = startIdx + pageSize < tsFiles.length ? String(startIdx + pageSize) : undefined;
-      (capped as any).page_token = nextToken;
-      (capped as any).truncated = nextToken !== undefined;
-      return capped;
-    } catch (error: any) {
-      throw new Error(`Paged skeleton extraction failed: ${error.message}`);
-    }
+    const capped = this.enforceTokenCap(result);
+    const nextIndex = startIdx + pageSize;
+    const nextToken = nextIndex < files.length ? String(nextIndex) : undefined;
+    (capped as any).page_token = nextToken;
+    (capped as any).truncated = nextToken !== undefined;
+    cacheSkeleton(cacheKey, capped);
+    return capped;
   }
 
   private enforceTokenCap(result: SkeletonResult): SkeletonResult {
@@ -261,7 +261,7 @@ export class SysInspect {
       if (/\b(attach|detach|pragma|insert|update|delete|drop|alter|create|vacuum|reindex|load_extension)\b/i.test(statement.slice(6))) {
         return { results: [], error: "Statement contains a forbidden keyword." };
       }
-      const dbPath = process.env.KORE_DB_PATH || join(process.cwd(), "data", "tasks.db");
+      const dbPath = process.env.KORE_DB_PATH || path.join(process.cwd(), "data", "tasks.db");
       db = new Database(dbPath, { readonly: true, fileMustExist: true });
       const stmt = db.prepare(`${statement} LIMIT 500`);
       if (params && !Array.isArray(params)) {

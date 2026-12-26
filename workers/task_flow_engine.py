@@ -92,8 +92,23 @@ class TaskFlowEngine:
 
     @staticmethod
     def _write_json(path: Path, data: dict) -> None:
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+        # Écriture atomique : un fichier écrit en place et interrompu à moitié
+        # laissait un JSON illisible et faisait échouer tous les workers suivants.
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp_path = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        try:
+            with open(temp_path, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(temp_path, path)
+        except BaseException:
+            # Un fichier temporaire resté sur disque ne doit jamais être pris pour une donnée valide.
+            try:
+                temp_path.unlink()
+            except OSError:
+                pass
+            raise
 
     # ------------------------------------------------------------------
     # Chargement des workers et classes

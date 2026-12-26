@@ -8,6 +8,8 @@ import * as path from "node:path";
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "kore-unit-"));
 process.env.KORE_DB_PATH = path.join(tmp, "tasks.db");
 process.env.KORE_REPORTS_PATH = path.join(tmp, "reports");
+// The workspace root is read when the modules load: it must be set before the imports.
+process.env.KORE_WORKSPACE_ROOT = path.join(tmp, "workspace");
 
 const { PromptReformulator } = await import("../src/utils/prompt_reformulator.js");
 const { BudgetPool } = await import("../src/utils/budget_pool.js");
@@ -18,6 +20,7 @@ const { PriorityQueue } = await import("../src/utils/priority_queue.js");
 const db = await import("../src/utils/database_helper.js");
 const { isWellFormedFrame } = await import("../src/utils/ipc_pipe.js");
 const { EphemeralContentPurgeEngine } = await import("../src/utils/purge_cleaner_engine.js");
+const { sysInspect } = await import("../src/utils/sys_inspect.js");
 
 before(() => db.ensureSchema());
 
@@ -209,4 +212,30 @@ test("purge: only expired scratch files go, symlinks are not followed, profiles 
   assert.equal(fs.existsSync(path.join(root, "new.txt")), true);
   assert.equal(fs.existsSync(outside), true, "a symlink must not delete its target");
   assert.equal(fs.readFileSync(profile, "utf8"), "session");
+});
+
+test("sys_inspect: only the workspace can be inspected, and the cache stays bounded", async () => {
+  const workspace = path.join(tmp, "workspace");
+  fs.mkdirSync(path.join(workspace, "src", "node_modules", "lib"), { recursive: true });
+  fs.writeFileSync(path.join(workspace, "src", "a.ts"), "import x from 'y';\nexport function alpha(a: string): number { return 1; }\n");
+  fs.writeFileSync(path.join(workspace, "src", "node_modules", "lib", "dep.ts"), "export function dep() {}");
+  {
+    await assert.rejects(sysInspect({ mode: "skeleton", targetPath: tmp }), /workspace/);
+    await assert.rejects(sysInspect({ mode: "skeleton", targetPath: "/etc" }), /workspace/);
+
+    const skeleton = await sysInspect({ mode: "skeleton", targetPath: path.join(workspace, "src") }) as any;
+    assert.equal(skeleton.cache_hit, false);
+    assert.deepEqual(skeleton.functions.map((f: any) => f.name), ["alpha"], "node_modules is skipped");
+    const again = await sysInspect({ mode: "skeleton", targetPath: path.join(workspace, "src") }) as any;
+    assert.equal(again.cache_hit, true);
+
+    const page = await sysInspect({ mode: "paged", targetPath: path.join(workspace, "src"), pageSize: 1 }) as any;
+    assert.equal(page.page_token, undefined, "a single file fits in one page");
+    assert.equal(page.truncated, false);
+    const bogus = await sysInspect({ mode: "paged", targetPath: path.join(workspace, "src"), pageSize: 5, pageToken: "abc;drop" }) as any;
+    assert.equal(bogus.functions.length, 1, "an invalid page token restarts from the top");
+
+    const stats = new (await import("../src/utils/sys_inspect.js")).SysInspect().getCacheStats();
+    assert.ok(stats.entries <= 64, `cache holds ${stats.entries} entries`);
+  }
 });
