@@ -7,7 +7,7 @@ import json
 import sys
 sys.path.insert(0, '/root/hermes-kore-fusion')
 from bin.log_client import send_log
-, os, time, datetime
+import os, time, datetime
 
 BRIDGE_LOG = '/root/.hermes-kore/logs/bridge.jsonl'  # conservé pour compatibilité mais plus utilisé directement
 ZONE = 'Z4'
@@ -45,7 +45,7 @@ QUOTAS = {
 
 KORE_CONN = {
     'gateway_url': 'http://206.72.195.234:8082',
-    'token': 'Kanvas',
+    'token': os.environ.get('KORE_CORE_TOKEN', ''),
     'port': 8082,
     'protocole': 'http'
 }

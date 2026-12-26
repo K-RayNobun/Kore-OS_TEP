@@ -1,0 +1,7 @@
+{
+  "_comment": "Copiez ce fichier vers config/kore-connection.json (non suivi par git). Le token doit valoir KORE_CORE_TOKEN côté passerelle.",
+  "gateway_url": "http://127.0.0.1:3000",
+  "token": "VOTRE_TOKEN_CORE_ICI",
+  "port": 3000,
+  "protocole": "http"
+}

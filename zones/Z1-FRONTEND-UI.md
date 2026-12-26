@@ -36,7 +36,7 @@ Le WPA (Workspace Application) Next.js est l'interface utilisateur principale du
 | Endpoints `/api/instructions`, `/api/instructions/:id` | Z2 | Gestion des instructions et statut |
 | Répertoire `/root/hermes-kore-fusion/skills/` | Z4 | Fichiers skill.json pour affichage |
 | Fichier `/root/.hermes-kore/logs/bridge.jsonl` | Z5 | Source des logs de traçabilité |
-| Token `Kanvas` (KORE_CORE_TOKEN) | Z4 | Authentification vers Kore |
+| Token `$KORE_CORE_TOKEN` (KORE_CORE_TOKEN) | Z4 | Authentification vers Kore |
 
 ---
 

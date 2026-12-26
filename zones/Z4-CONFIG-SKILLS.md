@@ -17,7 +17,7 @@ La zone Z4 centralise toute la configuration statique et dynamique du système f
 - Configurer les quotas des providers (tokens/min, tokens/jour, couleurs par modèle)
 - Définir les rôles de sub-agents (admin, superviseur, worker, cron_jobber, renseigneur)
 - Configurer les tâches de fond automatiques
-- Stocker le token Kore (`Kanvas`) et les paramètres de connexion
+- Stocker le token Kore (`$KORE_CORE_TOKEN`) et les paramètres de connexion
 - Fournir les données de référence pour Z1 (affichage skills, légendes modèles) et Z2 (endpoints skills/quotas/models)
 
 ---
@@ -28,7 +28,7 @@ La zone Z4 centralise toute la configuration statique et dynamique du système f
 |------------|--------|
 | Répertoire `/root/hermes-kore-fusion/` | Racine du projet fusion |
 | Répertoire `/root/.hermes-kore/` | Config Hermes 2 existante |
-| Token `Kanvas` | Valeur de `KORE_CORE_TOKEN` dans `/root/Kore-OS_TEP/.env` |
+| Token `$KORE_CORE_TOKEN` | Valeur de `KORE_CORE_TOKEN` dans `/root/Kore-OS_TEP/.env` |
 | Serveur Kore sur 8082 | Cible des connexions |
 
 ---
@@ -121,7 +121,7 @@ Types de skills autorisés : `cron_job`, `deploiement`, `monitoring`, `telemetry
 ```json
 {
   "gateway_url": "http://206.72.195.234:8082",
-  "token": "Kanvas",
+  "token": "$KORE_CORE_TOKEN",
   "port": 8082,
   "protocole": "http"
 }
@@ -232,7 +232,7 @@ Les 5 rôles définis par l'utilisateur :
 ### PHASE Z4.5 — Stocker la connexion Kore
 
 **Tâches :**
-1. Lire le token `Kanvas` depuis `/root/Kore-OS_TEP/.env`
+1. Lire le token `$KORE_CORE_TOKEN` depuis `/root/Kore-OS_TEP/.env`
 2. Créer le fichier de config de connexion Kore
 3. S'assurer que Z2 et Z3 peuvent lire ce fichier
 
@@ -274,7 +274,7 @@ Les 5 rôles définis par l'utilisateur :
 - 5 rôles de sub-agents figés : admin, superviseur, worker, cron_jobber, renseigneur.
 - Couleurs assignées par rôle et par modèle pour l'affichage UI.
 - Tâches de fond pré-établies et actives par défaut.
-- Token Kore `Kanvas` stocké dans le fichier de config (lu depuis .env existant).
+- Token Kore `$KORE_CORE_TOKEN` stocké dans le fichier de config (lu depuis .env existant).
 
 ---
 

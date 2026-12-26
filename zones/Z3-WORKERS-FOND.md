@@ -205,7 +205,7 @@ Les workers de fond sont des scripts Python indépendants qui tournent en contin
 **Fichier produit :** Aucun fichier dédié (écrit directement dans bridge.jsonl et peut mettre à jour un fichier de statut)
 
 **Implémentation :**
-- POST `http://206.72.195.234:8082/api/v1/auth/verify` avec header `X-Kore-Core-Token: Kanvas`
+- POST `http://206.72.195.234:8082/api/v1/auth/verify` avec header `X-Kore-Core-Token: $KORE_CORE_TOKEN`
 - Si 200 OK : tout va bien, log "kore_health: ok"
 - Si échec (connexion refusée, timeout, non-200) : tenter `pkill -f "tsx src/server.ts"` puis relancer Kore avec `KORE_GATEWAY_PORT=8082 npx tsx src/server.ts`
 - Log de chaque tentative de redémarrage dans bridge.jsonl

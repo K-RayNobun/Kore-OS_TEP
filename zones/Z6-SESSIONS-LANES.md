@@ -43,7 +43,7 @@ Fichier : `/root/hermes-kore-fusion/data/sessions/<session-id>.json`
   "id": "sess-001",
   "nom": "Session Hiver 2026",
   "lane_id": "lane-winter",
-  "token": "Kanvas",
+  "token": "$KORE_CORE_TOKEN",
   "statut": "active",
   "cree_le": "2026-11-02T08:00:00Z",
   "derniere_activite": "2026-11-02T08:30:00Z",

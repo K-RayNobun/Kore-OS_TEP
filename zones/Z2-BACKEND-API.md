@@ -31,7 +31,7 @@ Le Backend API expose les routes Next.js (App Router, `app/api/`) qui servent le
 | Worker quota_tracker_worker.py | Z3 | Produit les données de quotas |
 | Fichier bridge.jsonl | Z5 | Destination des logs de traçabilité |
 | Serveur Kore (port 8082) | — | Source des données telemetry, budget, schedules via MCP |
-| Token `Kanvas` | Z4 | Header `X-Kore-Core-Token` pour appels Kore |
+| Token `$KORE_CORE_TOKEN` | Z4 | Header `X-Kore-Core-Token` pour appels Kore |
 
 ---
 
@@ -43,7 +43,7 @@ Le Backend API expose les routes Next.js (App Router, `app/api/`) qui servent le
   "id": "sess-001",
   "nom": "Session Hiver 2026",
   "lane_id": "lane-winter",
-  "token": "Kanvas",
+  "token": "$KORE_CORE_TOKEN",
   "statut": "active",
   "cree_le": "2026-11-02T08:00:00Z",
   "derniere_activite": "2026-11-02T08:30:00Z",
@@ -188,7 +188,7 @@ Rôles autorisés : `admin`, `superviseur`, `worker`, `cron_jobber`, `renseigneu
 
 **Tâches :**
 1. **`app/api/vps/stats/route.ts`** — GET : lit le fichier `/root/hermes-kore-fusion/data/vps_stats.json` produit par le worker `vps_monitor_worker.py` (Z3). Retourne {cpu_pct, ram_used_mb, ram_total_mb, swap_pct, disk_pct, timestamp}.
-2. **`app/api/telemetry/route.ts`** — GET : proxifie l'appel vers Kore sur `http://206.72.195.234:8082/api/v1/telemetry` avec le header `X-Kore-Core-Token: Kanvas`. Retourne les données brutes de Kore.
+2. **`app/api/telemetry/route.ts`** — GET : proxifie l'appel vers Kore sur `http://206.72.195.234:8082/api/v1/telemetry` avec le header `X-Kore-Core-Token: $KORE_CORE_TOKEN`. Retourne les données brutes de Kore.
 3. **`app/api/telemetry/verify/route.ts`** — POST : endpoint de vérification simplifiée (toujours 200 OK si token présent, conformément à la demande utilisateur "tout ce qui est entré passe du moment que les champs ont des valeurs").
 
 **Fichiers créés :**

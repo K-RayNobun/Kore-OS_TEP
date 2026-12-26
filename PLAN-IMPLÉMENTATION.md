@@ -186,7 +186,7 @@ Pour permettre le travail en parallèle sur plusieurs angles, le projet est déc
 - `/root/hermes-kore-fusion/workers/` — 3 workers de traçabilité (traceability, system_monitor, mcp_bridge_monitor)
 - `/root/.hermes-kore/logs/bridge.jsonl` — 1365+ entrées traçabilité MCP
 - `/root/.hermes-kore/config.yaml` — Hermes 2 avec bloc mcp_servers.kore
-- `/root/Kore-OS_TEP/src/server.ts` — Serveur Kore sur 8082, token `Kanvas`
+- `/root/Kore-OS_TEP/src/server.ts` — Serveur Kore sur 8082, token `$KORE_CORE_TOKEN`
 
 ---
 

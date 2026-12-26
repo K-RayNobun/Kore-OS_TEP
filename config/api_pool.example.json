@@ -1,0 +1,12 @@
+{
+  "_comment": "Copiez ce fichier vers config/api_pool.json (non suivi par git) et renseignez vos clés. Ne jamais committer api_pool.json.",
+  "providers": {
+    "zhipu": [
+      { "id": "pool_key_01", "key": "VOTRE_CLE_ZHIPU_ICI" }
+    ],
+    "gemini": [
+      { "id": "pool_key_01", "key": "VOTRE_CLE_GEMINI_ICI" }
+    ]
+  },
+  "default_cooldown_ms": 60000
+}

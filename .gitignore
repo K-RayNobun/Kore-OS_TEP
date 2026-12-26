@@ -17,6 +17,32 @@ tests/
 # Environment
 .env
 
+# Secrets — jamais suivi par git (modèles : *.example.json)
+config/api_pool.json
+config/kore-api-pool-hermes-format.json
+config/kore-connection.json
+config/*.local.json
+
+# Runtime data written by the engine/gateway/workers
+data/*.db
+data/*.db-*
+data/sessions/
+data/session_contexts/
+data/checkpoints/
+data/snapshots/
+data/chat/
+data/instructions/
+data/missions/
+data/missions.json
+data/tasks.json
+data/queue/
+data/workers/
+data/worker_*.json
+data/background-tasks-history.json
+data/budget-pool.json
+data/notifications.json
+data/vps_stats.json
+
 # IDE
 .vscode/
 .idea/
@@ -32,3 +58,8 @@ npm-debug.log*
 # Temporary files
 *.tmp
 *.temp
+
+# Python caches
+__pycache__/
+*.pyc
+*.progress

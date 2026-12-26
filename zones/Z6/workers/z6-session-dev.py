@@ -7,7 +7,7 @@ import json
 import sys
 sys.path.insert(0, '/root/hermes-kore-fusion')
 from bin.log_client import send_log
-, os, time, datetime
+import os, time, datetime
 
 BRIDGE_LOG = '/root/.hermes-kore/logs/bridge.jsonl'  # conservé pour compatibilité mais plus utilisé directement
 ZONE = 'Z6'
@@ -44,7 +44,7 @@ def dev():
         'id': 'sess-001',
         'nom': 'Session par défaut',
         'lane_id': 'lane-winter',
-        'token': 'Kanvas',
+        'token': os.environ.get('KORE_CORE_TOKEN', ''),
         'statut': 'active',
         'cree_le': datetime.datetime.utcnow().isoformat() + 'Z',
         'derniere_activite': datetime.datetime.utcnow().isoformat() + 'Z',

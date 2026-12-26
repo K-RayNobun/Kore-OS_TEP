@@ -7,7 +7,7 @@ import json
 import sys
 sys.path.insert(0, '/root/hermes-kore-fusion')
 from bin.log_client import send_log
-, os
+import os
 
 BRIDGE_LOG = "/root/.hermes-kore/logs/bridge.jsonl"
 WORKERS_DIR = "/root/hermes-kore-fusion/data/workers"

@@ -7,6 +7,11 @@ home/elo/.local
 home/elo/.cache
 tests
 .git
+config/api_pool.json
+config/kore-connection.json
+config/kore-api-pool-hermes-format.json
+data/*.db*
+data/sessions
 .gitignore
 .env
 *.md

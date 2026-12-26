@@ -6,8 +6,8 @@ Vérifie la santé de Kore et récupère la télémétrie une fois, met à jour 
 import json, os, subprocess, datetime
 
 BRIDGE_LOG = '/root/.hermes-kore/logs/bridge.jsonl'
-KORE_URL = 'http://206.72.195.234:8082'
-KORE_TOKEN = 'Kanvas'
+KORE_URL = os.environ.get('KORE_GATEWAY_URL', 'http://127.0.0.1:3000').rstrip('/')
+KORE_TOKEN = os.environ.get('KORE_CORE_TOKEN', '')
 PROGRESS_FILE = '/root/hermes-kore-fusion/data/workers/traceability_worker.progress'
 
 def add_entry(direction, msg_type, source, raw, status='info', extra=None):

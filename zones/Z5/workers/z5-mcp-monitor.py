@@ -7,7 +7,7 @@ import json
 import sys
 sys.path.insert(0, '/root/hermes-kore-fusion')
 from bin.log_client import send_log
-, os, time, datetime
+import os, time, datetime
 
 BRIDGE_LOG = '/root/.hermes-kore/logs/bridge.jsonl'  # conservé pour compatibilité mais plus utilisé directement
 ZONE = 'Z5'
@@ -42,7 +42,8 @@ def monitor():
         mcp_entries = 0
         try:
             if os.path.exists(BRIDGE_LOG):
-    send_log(entry)
+                with open(BRIDGE_LOG, 'r') as f:
+                    lines = f.readlines()
                 for line in lines[-100:]:  # Dernières 100 entrées
                     try:
                         entry = json.loads(line.strip())

@@ -1,170 +1,156 @@
 #!/usr/bin/env python3
 """
-Worker de chat Z5 stateless — exécuté par cron.
-Génère messages réflexion/réponse/instruction une fois, écrit dans bridge.jsonl et chat data, puis quitte.
+Worker de chat Z5 stateless — exécuté par cron ou appelé directement.
+
+Rôle : persister un message de chat *réel* (fourni en entrée) dans l'historique
+de la session et le tracer dans le journal, puis quitter. Le worker ne fabrique
+plus de messages artificiels : sans message en entrée, il ne fait rien.
+
+Entrée acceptée :
+  z5-chat-worker.py '{"session_id": "...", "lane_id": "...", "type": "response", "content": "..."}'
+  ou le même JSON sur stdin.
+
+Chemins configurables : KORE_DATA_DIR (défaut <repo>/data), KORE_LOG_DIR.
 """
 import json
+import os
 import sys
-sys.path.insert(0, '/root/hermes-kore-fusion')
-from bin.log_client import send_log
-, os, time, uuid
-from datetime import datetime
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
 
-BRIDGE_LOG = "/root/.hermes-kore/logs/bridge.jsonl"
-CHAT_DATA_DIR = "/root/hermes-kore-fusion/data/chat"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DATA_DIR = Path(os.environ.get("KORE_DATA_DIR", REPO_ROOT / "data"))
+CHAT_DATA_DIR = DATA_DIR / "chat"
+PROGRESS_FILE = Path(os.environ.get("KORE_PROGRESS_FILE", REPO_ROOT / "cron" / "monitoring" / "z5-chat-worker.progress"))
+MAX_MESSAGES_PER_SESSION = 100
+MAX_CONTENT_CHARS = 5000
 
-SKILLS = [
-    {"id": "cron-supervisor", "nom": "Superviseur cron", "couleur": "#3b82f6"},
-    {"id": "spec-architect", "nom": "Architecte de spécifications", "couleur": "#8b5cf6"},
-    {"id": "vps-orchestrator", "nom": "Orchestrateur VPS", "couleur": "#ef4444"},
-    {"id": "agent-initiation", "nom": "Initialisation d'agent", "couleur": "#6b7280"},
-]
+try:  # le daemon de journal est optionnel
+    sys.path.insert(0, str(REPO_ROOT))
+    from bin.log_client import send_log  # type: ignore
+except Exception:  # pragma: no cover - dépend du dépôt hôte
+    def send_log(entry):
+        return None
 
-TYPES = ["reflection", "response", "instruction"]
-
-REFLECTION_TEMPLATES = [
-    "Analyse de la demande utilisateur : l'utilisateur demande {action}. Je dois identifier les etapes necessaires.",
-    "Verification des prerequis : vérifier que les credentials sont valides et que le service cible est accessible.",
-    "Evaluation des risques : cette action pourrait impacter {zone}. Il faut proceder avec precaution.",
-    "Decomposition du tache : diviser l'objectif en sous-tâches exécutables par les workers de la lane {lane}.",
-]
-
-RESPONSE_TEMPLATES = [
-    "Action terminee : {action} a été exécuté avec succès sur {cible}.",
-    "Résultat : le worker {worker} a traité la demande dans la lane {lane}. Statut : {statut}.",
-    "Confirmation : {action} est maintenant opérationnel. Vous pouvez visualiser l'état dans l'onglet Fleet.",
-    "Tâche complétée : {description}. La finalité est de permettre à l'utilisateur de {finalite}.",
-]
-
-INSTRUCTION_TEMPLATES = [
-    "Instruction : exécuter {action} sur {cible} avec priorité {priorite}.",
-    "Instruction : surveiller {ressource} et alerter si le seuil {seuil} est dépassé.",
-    "Instruction : déployer {composant} dans l'environnement {env}.",
-]
+SKILLS = {
+    "cron-supervisor": {"nom": "Superviseur cron", "couleur": "#3b82f6"},
+    "spec-architect": {"nom": "Architecte de spécifications", "couleur": "#8b5cf6"},
+    "vps-orchestrator": {"nom": "Orchestrateur VPS", "couleur": "#ef4444"},
+    "agent-initiation": {"nom": "Initialisation d'agent", "couleur": "#6b7280"},
+}
+TYPES = ("reflection", "response", "instruction")
 
 
-def add_entry(direction, msg_type, source, raw, status='info'):
+def _now_iso():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _trace_id(source):
+    return "w_%s_%d_%s" % (source, int(datetime.now(timezone.utc).timestamp() * 1000), uuid.uuid4().hex[:6])
+
+
+def trace(direction, msg_type, source, raw, status="info", extra=None):
     entry = {
-        'trace_id': 'w_%s_%d_%s' % (source, int(time.time()*1000), __import__('uuid').uuid4().hex[:6]),
-        'timestamp': datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-        'direction': direction,
-        'type': msg_type,
-        'source': source,
-        'raw': str(raw)[:5000],
-        'status': status,
-        '_logged_at': datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-    }
-    os.makedirs(os.path.dirname(BRIDGE_LOG), exist_ok=True)
-    send_log(entry)
-
-
-def write_trace_entry(direction, msg_type, source, raw, status="success", extra=None):
-    entry = {
-        'trace_id': 'w_%s_%d_%s' % (source, int(time.time()*1000), __import__('uuid').uuid4().hex[:6]),
-        'timestamp': datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-        'direction': direction,
-        'type': msg_type,
-        'source': source,
-        'raw': str(raw)[:5000],
-        'status': status,
-        '_logged_at': datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+        "trace_id": _trace_id(source),
+        "timestamp": _now_iso(),
+        "direction": direction,
+        "type": msg_type,
+        "source": source,
+        "raw": str(raw)[:MAX_CONTENT_CHARS],
+        "status": status,
     }
     if extra:
         entry.update(extra)
-    os.makedirs(os.path.dirname(BRIDGE_LOG), exist_ok=True)
-    send_log(entry)
-    return entry["trace_id"]
+    try:
+        send_log(entry)
+    except Exception as e:  # le journal ne doit jamais faire échouer le message
+        print("[z5] journal indisponible : %s" % e.__class__.__name__, file=sys.stderr)
 
 
-def generate_message(session_id, lane_id, msg_type, skill_id=None):
-    from random import choice
-    skill = choice(SKILLS) if skill_id is None else next((s for s in SKILLS if s["id"] == skill_id), SKILLS[0])
+def read_input(argv):
+    """Lit le message depuis argv[1] ou stdin ; retourne None si absent/invalide."""
+    raw = argv[1] if len(argv) > 1 else (sys.stdin.read() if not sys.stdin.isatty() else "")
+    if not raw.strip():
+        return None
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError("le message doit être un objet JSON")
+    return data
 
-    if msg_type == "reflection":
-        content = choice(REFLECTION_TEMPLATES).format(
-            action="analyser la demande",
-            zone="Z2 Backend API",
-            lane=lane_id or "lane-winter",
-        )
-    elif msg_type == "response":
-        content = choice(RESPONSE_TEMPLATES).format(
-            action="déploiement du worker",
-            cible="Kore sur 8082",
-            worker="z3-vps-monitor",
-            lane=lane_id or "lane-winter",
-            statut="terminé",
-            description="collecte de métriques VPS",
-            finalite="voir l'état du système en temps réel",
-        )
-    else:
-        content = choice(INSTRUCTION_TEMPLATES).format(
-            action="collecte de métriques",
-            cible="VPS 206.72.195.234",
-            priorite="élevée",
-            ressource="RAM et SWAP",
-            seuil="80%",
-            composant="z3-vps-monitor-collector",
-            env="production",
-        )
+
+def store_message(msg):
+    """Écrit le message dans l'historique de la session (écriture atomique)."""
+    session_file = CHAT_DATA_DIR / ("%s.json" % msg["session_id"])
+    messages = []
+    if session_file.exists():
+        try:
+            loaded = json.loads(session_file.read_text(encoding="utf-8"))
+            messages = loaded if isinstance(loaded, list) else []
+        except ValueError:
+            messages = []
+    messages.append(msg)
+    messages = messages[-MAX_MESSAGES_PER_SESSION:]
+    CHAT_DATA_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = session_file.with_suffix(".tmp")
+    tmp.write_text(json.dumps(messages, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, session_file)
+
+
+def main(argv):
+    trace("system_to_worker", "worker_start", "z5-chat-worker", "Worker de chat Z5 démarré")
+    try:
+        data = read_input(argv)
+    except ValueError as e:
+        trace("worker_to_system", "chat_error", "z5-chat-worker", str(e), "error")
+        print("[z5] entrée invalide : %s" % e, file=sys.stderr)
+        return 1
+
+    if data is None:
+        trace("worker_to_system", "worker_idle", "z5-chat-worker", "Aucun message en entrée, rien à écrire")
+        return 0
+
+    session_id = str(data.get("session_id") or "").strip()
+    if not session_id or "/" in session_id or session_id in (".", ".."):
+        trace("worker_to_system", "chat_error", "z5-chat-worker", "session_id manquant ou invalide", "error")
+        print("[z5] session_id manquant ou invalide", file=sys.stderr)
+        return 1
+
+    msg_type = data.get("type") if data.get("type") in TYPES else "response"
+    content = str(data.get("content") or "").strip()[:MAX_CONTENT_CHARS]
+    skill_id = data.get("skill_id") if data.get("skill_id") in SKILLS else "agent-initiation"
+    skill = SKILLS[skill_id]
 
     message = {
         "id": str(uuid.uuid4()),
         "session_id": session_id,
-        "lane_id": lane_id,
+        "lane_id": data.get("lane_id"),
         "type": msg_type,
         "content": content,
-        "skill_id": skill["id"],
+        "skill_id": skill_id,
         "skill_nom": skill["nom"],
         "skill_couleur": skill["couleur"],
-        "timestamp": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+        "timestamp": _now_iso(),
+        "origin": data.get("origin", "z5-chat-worker"),
     }
-
-    os.makedirs(CHAT_DATA_DIR, exist_ok=True)
-    chat_file = os.path.join(CHAT_DATA_DIR, "%s.json" % session_id)
-    messages = []
-    if os.path.exists(chat_file):
-        with open(chat_file, "r") as f:
-            messages = json.load(f)
-    messages.append(message)
-    messages = messages[-100:]
-    with open(chat_file, "w") as f:
-        json.dump(messages, f, indent=2, ensure_ascii=False)
-
-    write_trace_entry(
+    store_message(message)
+    trace(
         "worker_to_system",
         "chat_message",
         "z5-chat-worker",
         "[%s] %s" % (msg_type.upper(), content),
         "success",
-        {"session_id": session_id, "lane_id": lane_id, "skill_id": skill["id"], "message_id": message["id"]},
+        {"session_id": session_id, "lane_id": message["lane_id"], "message_id": message["id"]},
     )
 
-    return message
+    PROGRESS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    PROGRESS_FILE.write_text(
+        json.dumps({"worker": "z5-chat-worker", "zone": "5", "progress_pct": 100, "detail": "Terminé", "updated_at": _now_iso()}),
+        encoding="utf-8",
+    )
+    trace("system_to_worker", "worker_complete", "z5-chat-worker", "Message de chat persisté")
+    return 0
 
 
-def main():
-    add_entry("system_to_worker", "worker_start", "z5-chat-worker", "Worker de chat Z5 demarre - generation de messages")
-
-    # Exemple: générer des messages pour les sessions existantes
-    sessions_dir = "/root/hermes-kore-fusion/data/sessions"
-    if os.path.exists(sessions_dir):
-        import glob
-        session_files = glob.glob(os.path.join(sessions_dir, "*.json"))
-        for sf in session_files:
-            with open(sf, "r") as f:
-                session = json.load(f)
-            sid = session.get("id", "default")
-            lid = session.get("lane_id")
-            for msg_type in ["reflection", "response", "instruction"]:
-                generate_message(sid, lid, msg_type)
-
-    # Mettre à jour .progress
-    PROGRESS_FILE = "/root/hermes-kore-fusion/cron/monitoring/z5-chat-worker.progress"
-    with open(PROGRESS_FILE, 'w') as f:
-        json.dump({'worker': 'z5-chat-worker', 'zone': '5', 'progress_pct': 100, 'detail': 'Termine', 'updated_at': datetime.utcnow().isoformat() + 'Z'}, f)
-
-    add_entry("system_to_worker", "worker_complete", "z5-chat-worker", "Worker termine avec succs")
-
-
-if __name__ == '__main__':
-    main()
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
