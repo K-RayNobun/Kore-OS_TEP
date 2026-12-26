@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+import os as _kore_os
+from pathlib import Path as _KorePath
+
+# Root of the installation: KORE_ROOT when set, otherwise the folder that holds this worker tree.
+KORE_ROOT = _kore_os.environ.get("KORE_ROOT") or str(_KorePath(__file__).resolve().parents[1])
+
 """
 Background Tasks Worker — Phase 3 de KORE-OS
 
@@ -14,7 +20,7 @@ import os
 import time
 from pathlib import Path
 
-TASKS_DIR = Path("/root/hermes-kore-fusion/data/background-tasks")
+TASKS_DIR = Path(f"{KORE_ROOT}/data/background-tasks")
 HISTORY_FILE = TASKS_DIR / "history.json"
 
 DEFAULT_TASKS = [

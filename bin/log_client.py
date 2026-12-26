@@ -1,3 +1,9 @@
+import os as _kore_os
+from pathlib import Path as _KorePath
+
+# Root of the installation: KORE_ROOT when set, otherwise the folder that holds this worker tree.
+KORE_ROOT = _kore_os.environ.get("KORE_ROOT") or str(_KorePath(__file__).resolve().parents[1])
+
 import json
 import socket
 import os
@@ -15,7 +21,7 @@ def send_log(entry):
         # Essayer de se connecter au socket
         if not os.path.exists(SOCKET_PATH):
             # Fallback: écriture locale si daemon non dispo (pour transition)
-            with open('/root/hermes-kore-fusion/data/queue/log_fallback.jsonl', 'a') as f:
+            with open(f'{KORE_ROOT}/data/queue/log_fallback.jsonl', 'a') as f:
                 f.write(json.dumps(entry, ensure_ascii=False) + '\n')
             # On pourrait aussi y ajouter une logique de retry plus tard
             # print(f"[LogClient] Daemon non disponible, fallback écriture locale")
@@ -41,7 +47,7 @@ def send_log(entry):
     except Exception as e:
         # En cas d'erreur critique, fallback local
         try:
-            with open('/root/hermes-kore-fusion/data/queue/log_fallback.jsonl', 'a') as f:
+            with open(f'{KORE_ROOT}/data/queue/log_fallback.jsonl', 'a') as f:
                 f.write(json.dumps(entry, ensure_ascii=False) + '\n')
         except:
             pass

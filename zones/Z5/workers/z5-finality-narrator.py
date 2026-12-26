@@ -1,31 +1,38 @@
 #!/usr/bin/env python3
+import os as _kore_os
+from pathlib import Path as _KorePath
+
+# Root of the installation: KORE_ROOT when set, otherwise the folder that holds this worker tree.
+# Folder that holds the code (bin/ package), independent of the data root.
+KORE_CODE_ROOT = str(_KorePath(__file__).resolve().parents[3])
+KORE_ROOT = _kore_os.environ.get("KORE_ROOT") or str(_KorePath(__file__).resolve().parents[3])
+
 """
 Worker de narration de finalite Z5 stateless — exécuté par cron.
 Met à jour narration_finalite des workers une fois, puis quitte.
 """
 import json
 import sys
-sys.path.insert(0, '/root/hermes-kore-fusion')
+sys.path.insert(0, KORE_CODE_ROOT)
 from bin.log_client import send_log
 import os, time
-from datetime import datetime
-
-BRIDGE_LOG = "/root/.hermes-kore/logs/bridge.jsonl"
-WORKERS_DIR = "/root/hermes-kore-fusion/data/workers"
-SKILLS_INDEX = "/root/hermes-kore-fusion/data/skills/skills_index.json"
-ROLES_CONFIG = "/root/hermes-kore-fusion/data/skills/roles_config.json"
+from datetime import datetime, timezone
+BRIDGE_LOG = f"{KORE_ROOT}/data/logs/bridge.jsonl"
+WORKERS_DIR = f"{KORE_ROOT}/data/workers"
+SKILLS_INDEX = f"{KORE_ROOT}/data/skills/skills_index.json"
+ROLES_CONFIG = f"{KORE_ROOT}/data/skills/roles_config.json"
 
 
 def add_entry(direction, msg_type, source, raw, status='info'):
     entry = {
         'trace_id': 'w_%s_%d_%s' % (source, int(time.time()*1000), __import__('uuid').uuid4().hex[:6]),
-        'timestamp': datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+        'timestamp': datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
         'direction': direction,
         'type': msg_type,
         'source': source,
         'raw': str(raw)[:5000],
         'status': status,
-        '_logged_at': datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+        '_logged_at': datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
     }
     os.makedirs(os.path.dirname(BRIDGE_LOG), exist_ok=True)
     send_log(entry)
@@ -59,13 +66,13 @@ SKILL_NARRATION_SUFFIX = {
 def write_trace_entry(direction, msg_type, source, raw, status="success", extra=None):
     entry = {
         'trace_id': 'w_%s_%d_%s' % (source, int(time.time()*1000), __import__('uuid').uuid4().hex[:6]),
-        'timestamp': datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+        'timestamp': datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
         'direction': direction,
         'type': msg_type,
         'source': source,
         'raw': str(raw)[:5000],
         'status': status,
-        '_logged_at': datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+        '_logged_at': datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
     }
     if extra:
         entry.update(extra)
@@ -103,7 +110,7 @@ def process_workers():
 
         if old_narration != new_narration:
             worker["narration_finalite"] = new_narration
-            worker["derniere_maj"] = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+            worker["derniere_maj"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
             with open(fpath, "w") as f:
                 json.dump(worker, f, indent=2, ensure_ascii=False)
@@ -157,9 +164,9 @@ def main():
     else:
         add_entry("system_to_worker", "narrations_updated", "z5-finality-narrator", "Aucune narration mise à jour", "info")
 
-    PROGRESS_FILE = "/root/hermes-kore-fusion/cron/monitoring/z5-finality-narrator.progress"
+    PROGRESS_FILE = f"{KORE_ROOT}/cron/monitoring/z5-finality-narrator.progress"
     with open(PROGRESS_FILE, 'w') as f:
-        json.dump({'worker': 'z5-finality-narrator', 'zone': '5', 'progress_pct': 100, 'detail': 'Termine', 'updated_at': datetime.utcnow().isoformat() + 'Z'}, f)
+        json.dump({'worker': 'z5-finality-narrator', 'zone': '5', 'progress_pct': 100, 'detail': 'Termine', 'updated_at': datetime.now(timezone.utc).isoformat()}, f)
 
     add_entry("system_to_worker", "worker_complete", "z5-finality-narrator", "Worker termine avec succs")
 

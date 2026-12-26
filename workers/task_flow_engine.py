@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+import os as _kore_os
+from pathlib import Path as _KorePath
+
+# Root of the installation: KORE_ROOT when set, otherwise the folder that holds this worker tree.
+KORE_ROOT = _kore_os.environ.get("KORE_ROOT") or str(_KorePath(__file__).resolve().parents[1])
+
 """
 Moteur de flux de tâche — Phase 2 de KORE-OS
 
@@ -27,7 +33,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-DATA_ROOT = Path("/root/hermes-kore-fusion/data")
+DATA_ROOT = Path(f"{KORE_ROOT}/data")
 TASKS_PATH = DATA_ROOT / "tasks.json"
 NOTIFICATIONS_PATH = DATA_ROOT / "notifications.json"
 INSTANCES_PATH = DATA_ROOT / "worker_instances.json"
@@ -99,7 +105,7 @@ class TaskFlowEngine:
         return []
 
     def _load_classes(self) -> List[dict]:
-        registry_path = Path("/root/hermes-kore-fusion/data/worker_classes/registry.json")
+        registry_path = Path(f"{KORE_ROOT}/data/worker_classes/registry.json")
         if not registry_path.exists():
             return []
         registry = self._read_json(registry_path)
@@ -107,7 +113,7 @@ class TaskFlowEngine:
         for entry in registry.get("classes", []):
             if not entry.get("actif", True):
                 continue
-            class_path = Path("/root/hermes-kore-fusion/data/worker_classes/") / entry["fichier"]
+            class_path = Path(f"{KORE_ROOT}/data/worker_classes/") / entry["fichier"]
             if class_path.exists():
                 classes.append(self._read_json(class_path))
         return classes
@@ -601,7 +607,7 @@ class TaskFlowEngine:
             "date_creation": self._now(),
         }
 
-        ckpt_path = Path("/root/hermes-kore-fusion/data/checkpoints")
+        ckpt_path = Path(f"{KORE_ROOT}/data/checkpoints")
         ckpt_path.mkdir(parents=True, exist_ok=True)
         with open(ckpt_path / f"{checkpoint_id}.json", "w", encoding="utf-8") as f:
             json.dump(checkpoint, f, ensure_ascii=False, indent=2)
@@ -650,7 +656,7 @@ class TaskFlowEngine:
             "date_creation": self._now(),
         }
 
-        snap_path = Path("/root/hermes-kore-fusion/data/snapshots")
+        snap_path = Path(f"{KORE_ROOT}/data/snapshots")
         snap_path.mkdir(parents=True, exist_ok=True)
         with open(snap_path / f"{snapshot_id}.json", "w", encoding="utf-8") as f:
             json.dump(snapshot, f, ensure_ascii=False, indent=2)
@@ -688,7 +694,7 @@ class TaskFlowEngine:
         if not checkpoint_id:
             raise ValueError("Aucun checkpoint disponible pour cette tâche.")
 
-        ckpt_path = Path("/root/hermes-kore-fusion/data/checkpoints") / f"{checkpoint_id}.json"
+        ckpt_path = Path(f"{KORE_ROOT}/data/checkpoints") / f"{checkpoint_id}.json"
         if not ckpt_path.exists():
             raise ValueError(f"Checkpoint introuvable: {checkpoint_id}")
 
@@ -730,7 +736,7 @@ class TaskFlowEngine:
         if not snapshot_id:
             raise ValueError("Aucune snapshot disponible pour cette tâche.")
 
-        snap_path = Path("/root/hermes-kore-fusion/data/snapshots") / f"{snapshot_id}.json"
+        snap_path = Path(f"{KORE_ROOT}/data/snapshots") / f"{snapshot_id}.json"
         if not snap_path.exists():
             raise ValueError(f"Snapshot introuvable: {snapshot_id}")
 
@@ -793,8 +799,8 @@ class TaskFlowEngine:
         taches_suspendues = sum(1 for t in taches if t.get("statut") == STATUT_BLOQUE)
         taches_reprises = sum(1 for t in taches if t.get("repris_de_checkpoint") or t.get("repris_de_snapshot"))
 
-        ckpt_dir = Path("/root/hermes-kore-fusion/data/checkpoints")
-        snap_dir = Path("/root/hermes-kore-fusion/data/snapshots")
+        ckpt_dir = Path(f"{KORE_ROOT}/data/checkpoints")
+        snap_dir = Path(f"{KORE_ROOT}/data/snapshots")
         ckpt_count = len(list(ckpt_dir.glob("*.json"))) if ckpt_dir.exists() else 0
         snap_count = len(list(snap_dir.glob("*.json"))) if snap_dir.exists() else 0
 

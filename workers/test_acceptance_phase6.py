@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+import os as _kore_os
+from pathlib import Path as _KorePath
+
+# Root of the installation: KORE_ROOT when set, otherwise the folder that holds this worker tree.
+KORE_ROOT = _kore_os.environ.get("KORE_ROOT") or str(_KorePath(__file__).resolve().parents[1])
+
 """
 Test d'acceptation Phase 6 — KORE-OS bout-en-bout
 
@@ -18,7 +24,7 @@ Le système doit :
 
 import sys
 import os
-sys.path.insert(0, "/root/hermes-kore-fusion/workers")
+sys.path.insert(0, f"{KORE_ROOT}/workers")
 from task_flow_engine import TaskFlowEngine
 from worker_class_manager import WorkerClassManager
 

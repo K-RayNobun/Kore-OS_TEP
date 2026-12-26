@@ -53,8 +53,11 @@ export class BudgetPool {
     }
     const currentReserved = this.reservedByMission.get(missionId) || 0;
     const newReserved = currentReserved + tokens;
-    if (newReserved > this.totalAllocated * (1 - MINIMUM_RESERVE_RATIO)) {
-      console.error("[BUDGET_POOL] Refused allocation: insufficient reserve", { missionId, requested: tokens, total: this.totalAllocated, currentReserved });
+    // What the other missions already commit counts too: the reserve is a pool-wide margin.
+    const committedByOthers = this.committedTotal() - this.committed(missionId);
+    const cap = this.totalAllocated * (1 - MINIMUM_RESERVE_RATIO);
+    if (committedByOthers + newReserved > cap) {
+      console.error("[BUDGET_POOL] Refused allocation: insufficient reserve", { missionId, requested: tokens, total: this.totalAllocated, currentReserved, committedByOthers });
       return false;
     }
     this.reservedByMission.set(missionId, newReserved);
@@ -80,10 +83,14 @@ export class BudgetPool {
     return Math.max(this.reservedByMission.get(missionId) || 0, this.consumedByMission.get(missionId) || 0);
   }
 
-  public remaining(): number {
+  private committedTotal(): number {
     let totalCommitted = 0;
     for (const missionId of this.missionIds()) totalCommitted += this.committed(missionId);
-    return Math.max(0, this.totalAllocated - totalCommitted);
+    return totalCommitted;
+  }
+
+  public remaining(): number {
+    return Math.max(0, this.totalAllocated - this.committedTotal());
   }
 
   public exhausted(requiredTokens: number = 0): boolean {

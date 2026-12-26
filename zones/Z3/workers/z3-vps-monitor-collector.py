@@ -1,17 +1,25 @@
 #!/usr/bin/env python3
+import os as _kore_os
+from pathlib import Path as _KorePath
+
+# Root of the installation: KORE_ROOT when set, otherwise the folder that holds this worker tree.
+# Folder that holds the code (bin/ package), independent of the data root.
+KORE_CODE_ROOT = str(_KorePath(__file__).resolve().parents[3])
+KORE_ROOT = _kore_os.environ.get("KORE_ROOT") or str(_KorePath(__file__).resolve().parents[3])
+
 """Collecteur de metriques VPS temps réel - Z3.
 Ecrit dans /root/hermes-kore-fusion/data/vps_stats.json pour l'API /api/vps/stats.
 """
 
 import json
 import sys
-sys.path.insert(0, '/root/hermes-kore-fusion')
+sys.path.insert(0, KORE_CODE_ROOT)
 from bin.log_client import send_log
 
 import os
 import time
 
-DATA_FILE = "/root/hermes-kore-fusion/data/vps_stats.json"
+DATA_FILE = f"{KORE_ROOT}/data/vps_stats.json"
 
 
 def read_meminfo():

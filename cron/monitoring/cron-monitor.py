@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+import os as _kore_os
+from pathlib import Path as _KorePath
+
+# Root of the installation: KORE_ROOT when set, otherwise the folder that holds this worker tree.
+KORE_ROOT = _kore_os.environ.get("KORE_ROOT") or str(_KorePath(__file__).resolve().parents[2])
+
 """
 Cron Monitoring Script — Résumé de progression par zone et par worker.
 Exécuté toutes les 10 minutes.
@@ -6,10 +12,11 @@ Groupes : Z1-Z3 (premier passage), puis Z4-Z6 (deuxième passage), puis répéti
 """
 import json, os, time, datetime, glob
 
-BRIDGE_LOG = '/root/.hermes-kore/logs/bridge.jsonl'
-MONITORING_DIR = '/root/hermes-kore-fusion/cron/monitoring'
-REPORT_FILE = '/root/hermes-kore-fusion/cron/monitoring/cron-report.json'
-LOG_FILE = '/var/log/caddy/cron-monitor.log'
+BRIDGE_LOG = f'{KORE_ROOT}/data/logs/bridge.jsonl'
+MONITORING_DIR = f'{KORE_ROOT}/cron/monitoring'
+REPORT_FILE = f'{KORE_ROOT}/cron/monitoring/cron-report.json'
+LOG_FILE = f'{KORE_ROOT}/logs/cron-monitor.log'
+_kore_os.makedirs(_kore_os.path.dirname(LOG_FILE), exist_ok=True)
 
 ZONES_GROUP1 = ['Z1', 'Z2', 'Z3']
 ZONES_GROUP2 = ['Z4', 'Z5', 'Z6']
@@ -24,7 +31,7 @@ WORKERS_BY_ZONE = {
 }
 
 def log(msg):
-    ts = datetime.datetime.utcnow().isoformat() + 'Z'
+    ts = datetime.datetime.now(datetime.timezone.utc).isoformat()
     with open(LOG_FILE, 'a') as f:
         f.write(f'[{ts}] {msg}\n')
 
@@ -83,7 +90,7 @@ def get_bridge_entries_for_worker(worker_id, since_minutes=10):
 def generate_report(group_zones):
     """Génère un rapport pour un groupe de zones"""
     report = {
-        'timestamp': datetime.datetime.utcnow().isoformat() + 'Z',
+        'timestamp': datetime.datetime.now(datetime.timezone.utc).isoformat(),
         'group': ','.join(group_zones),
         'zones': {},
         'global_progress': 0,
@@ -133,7 +140,7 @@ def main():
     log('=== Démarrage du monitoring cron ===')
     
     # Déterminer quel groupe traiter selon l'heure (alternance toutes les 10 min)
-    now = datetime.datetime.utcnow()
+    now = datetime.datetime.now(datetime.timezone.utc)
     minute = now.minute
     # Groupe 1 aux minutes pairs (0, 20, 40), Groupe 2 aux minutes impaires (10, 30, 50)
     if (minute // 10) % 2 == 0:

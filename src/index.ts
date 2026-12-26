@@ -41,6 +41,7 @@ import { MigrationRunner } from "./utils/migrations.js";
 import { Heartbeat } from "./utils/heartbeat.js";
 import { callGemini } from "./utils/llm_client.js";
 import { ALLOWED_ROOTS } from "./utils/security_guard.js";
+import { setProcessTracker } from "./utils/process_registry.js";
 
 const MISSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 const TERMINAL_QUEUE_STATUSES = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
@@ -737,6 +738,10 @@ async function main(): Promise<void> {
   await runner.run();
 
   registerInterruptionContracts();
+  setProcessTracker({
+    track: (missionId, pid, toolName, tempPaths) => interruptionHandler.trackProcess(missionId, pid, toolName, tempPaths),
+    untrack: (missionId) => interruptionHandler.untrackProcess(missionId)
+  });
   interruptionHandler.setHumanDirectiveHandler((taskId, approved) => {
     receiveHumanReconciliationDirective(taskId, approved).catch((error) => console.error("[RECONCILIATION] failed:", error));
   });

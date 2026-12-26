@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+import os as _kore_os
+from pathlib import Path as _KorePath
+
+# Root of the installation: KORE_ROOT when set, otherwise the folder that holds this worker tree.
+KORE_ROOT = _kore_os.environ.get("KORE_ROOT") or str(_KorePath(__file__).resolve().parents[1])
+
 """
 Worker Class Manager — Phase 1 de KORE-OS
 
@@ -22,13 +28,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-DATA_ROOT = Path("/root/hermes-kore-fusion/data")
+DATA_ROOT = Path(f"{KORE_ROOT}/data")
 CLASSES_DIR = DATA_ROOT / "worker_classes"
 REGISTRY_PATH = CLASSES_DIR / "registry.json"
 INSTANCES_PATH = DATA_ROOT / "worker_instances.json"
 CONTEXT_SKILLS_PATH = DATA_ROOT / "context_skills.json"
-SKILLS_DIR = Path("/root/hermes-kore-fusion/skills")
-ROLES_PATH = Path("/root/hermes-kore-fusion/config/roles.json")
+SKILLS_DIR = Path(f"{KORE_ROOT}/skills")
+ROLES_PATH = Path(f"{KORE_ROOT}/config/roles.json")
 
 
 class WorkerClassManager:

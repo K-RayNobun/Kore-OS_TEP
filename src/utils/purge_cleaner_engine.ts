@@ -32,7 +32,7 @@ export class EphemeralContentPurgeEngine {
     let removed = 0;
     for (const root of this.purgeRoots) {
       try {
-        removed += this.purgeDirectory(root, cutoff, true);
+        removed += this.purgeDirectory(root, cutoff);
       } catch (error: any) {
         console.error(`[PURGE_ENGINE_ERROR] Failed cleaning root ${root}: ${error.message}`);
       }
@@ -43,8 +43,8 @@ export class EphemeralContentPurgeEngine {
     return removed;
   }
 
-  /** Depth-first removal of expired entries; the roots themselves are kept. */
-  private purgeDirectory(directoryPath: string, cutoff: number, isRoot: boolean): number {
+  /** Depth-first removal of expired entries; the root itself is kept. */
+  private purgeDirectory(directoryPath: string, cutoff: number): number {
     let removed = 0;
     let entries: fs.Dirent[];
     try {
@@ -62,13 +62,12 @@ export class EphemeralContentPurgeEngine {
           continue;
         }
         if (entry.isDirectory()) {
-          removed += this.purgeDirectory(currentPath, cutoff, false);
-          if (!isRoot) {
-            try {
-              fs.rmdirSync(currentPath);
-            } catch {
-              // not empty yet
-            }
+          removed += this.purgeDirectory(currentPath, cutoff);
+          try {
+            // rmdirSync only succeeds on an empty directory: live scratch is kept.
+            fs.rmdirSync(currentPath);
+          } catch {
+            // not empty yet
           }
           continue;
         }

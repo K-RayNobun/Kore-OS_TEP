@@ -126,7 +126,9 @@ const reformulateSchema = z.object({
 
 const sysInspectSchema = z.object({
   action: z.literal("SYS_INSPECT"),
-  mode: z.enum(["skeleton", "grep_logs", "read_db", "append"]),
+  mode: z.enum(["skeleton", "paged", "grep_logs", "read_db", "append"]),
+  pageSize: z.number().int().min(1).max(50).optional(),
+  pageToken: z.string().max(64).optional(),
   targetPath: z.string().optional(),
   pattern: z.string().optional(),
   query: z.string().optional(),
@@ -138,6 +140,8 @@ const sysInspectSchema = z.object({
 
 export interface ToolResult {
   status: string;
+  /** Why a FAILED result failed: validation, unknown_action, execution or aborted. */
+  failure_kind?: string;
   output?: unknown;
   error?: string;
   executionTimeMs: number;
@@ -182,14 +186,15 @@ async function getReformulator() {
   return new (await import("./prompt_reformulator.js")).PromptReformulator();
 }
 
-export async function dispatchTool(action: ToolAction, rawParams: unknown): Promise<ToolResult> {
+export async function dispatchTool(action: ToolAction, rawParams: unknown, context: { missionId?: string | undefined } = {}): Promise<ToolResult> {
   const startTime = Date.now();
   const schemaEntry = schemaMap[action];
 
   if (!schemaEntry) {
     return {
-      status: "ERROR",
+      status: "FAILED",
       error: `Unknown action: ${action}`,
+      failure_kind: "unknown_action",
       executionTimeMs: Date.now() - startTime,
       validation_error: `No schema mapped for action: ${action}`,
       schema_used: "unknown"
@@ -202,8 +207,9 @@ export async function dispatchTool(action: ToolAction, rawParams: unknown): Prom
     validated = parsed as Record<string, unknown>;
   } catch (error: any) {
     return {
-      status: "ERROR",
+      status: "FAILED",
       error: `Parameter validation failed: ${error.message || String(error)}`,
+      failure_kind: "validation",
       executionTimeMs: Date.now() - startTime,
       validation_error: error.message || String(error),
       schema_used: schemaEntry.name
@@ -224,11 +230,10 @@ export async function dispatchTool(action: ToolAction, rawParams: unknown): Prom
       }
 
       case "EXECUTE_SANDBOX_COMMAND": {
-        const output = await toolInstances.sandbox.runIsolatedBinary(
-          v.binaryPath,
-          v.args,
-          v.timeoutMs
-        );
+        const output = await toolInstances.sandbox.runIsolatedBinary(v.binaryPath, v.args, {
+          cpuTimeMs: v.timeoutMs,
+          missionId: context.missionId
+        });
         return {
           status: "SUCCESS",
           output: { binaryPath: v.binaryPath, output },
@@ -382,6 +387,8 @@ export async function dispatchTool(action: ToolAction, rawParams: unknown): Prom
         const { sysInspect } = await import("./sys_inspect.js");
         const result = await sysInspect({
           mode: v.mode,
+          pageSize: v.pageSize,
+          pageToken: v.pageToken,
           ...(v.targetPath && { targetPath: v.targetPath }),
           ...(v.pattern && { pattern: v.pattern }),
           ...(v.query && { query: v.query }),
@@ -400,16 +407,18 @@ export async function dispatchTool(action: ToolAction, rawParams: unknown): Prom
 
       default:
         return {
-          status: "ERROR",
+          status: "FAILED",
           error: `Unknown action: ${v.action}`,
+          failure_kind: "unknown_action",
           executionTimeMs: Date.now() - startTime,
           schema_used: schemaEntry.name
         };
     }
   } catch (error: any) {
     return {
-      status: "ERROR",
+      status: "FAILED",
       error: error.message || String(error),
+      failure_kind: "execution",
       executionTimeMs: Date.now() - startTime,
       schema_used: schemaEntry.name
     };
@@ -438,15 +447,16 @@ export function getAvailableActions(): { action: ToolAction; description: string
 }
 
 export class ToolRunner {
-  static async run(action: ToolAction, rawParams: unknown, options: { signal?: AbortSignal; missionId?: string } = {}): Promise<ToolResult> {
+  static async run(action: ToolAction, rawParams: unknown, options: { signal?: AbortSignal; missionId?: string | undefined } = {}): Promise<ToolResult> {
     if (options.signal?.aborted) {
       return {
-        status: "ERROR",
+        status: "FAILED",
         error: "Tool execution aborted before start",
+        failure_kind: "aborted",
         executionTimeMs: 0,
         validation_error: "AbortSignal triggered before execution"
       };
     }
-    return dispatchTool(action, rawParams);
+    return dispatchTool(action, rawParams, { missionId: options.missionId });
   }
 }

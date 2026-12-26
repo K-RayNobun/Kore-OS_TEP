@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+import os as _kore_os
+from pathlib import Path as _KorePath
+
+# Root of the installation: KORE_ROOT when set, otherwise the folder that holds this worker tree.
+KORE_ROOT = _kore_os.environ.get("KORE_ROOT") or str(_KorePath(__file__).resolve().parents[1])
+
 """
 Synchronisation Phase 3 — Exporte les données Phase 1&2 vers les formats
 attendus par les API routes du WPA Next.js.
@@ -11,11 +17,11 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, "/root/hermes-kore-fusion/workers")
+sys.path.insert(0, f"{KORE_ROOT}/workers")
 from worker_class_manager import WorkerClassManager
 from task_flow_engine import TaskFlowEngine
 
-DATA = Path("/root/hermes-kore-fusion/data")
+DATA = Path(f"{KORE_ROOT}/data")
 WORKERS_DIR = DATA / "workers"
 INSTRUCTIONS_DIR = DATA / "instructions"
 
@@ -114,12 +120,12 @@ def sync_background_tasks():
     import background_tasks_worker
     bdata = background_tasks_worker.collect()
     config = {"tâches": bdata["taches"]}
-    config_path = Path("/root/hermes-kore-fusion/config/background-tasks.json")
+    config_path = Path(f"{KORE_ROOT}/config/background-tasks.json")
     config_path.parent.mkdir(parents=True, exist_ok=True)
     with open(config_path, "w", encoding="utf-8") as f:
         json.dump(config, f, ensure_ascii=False, indent=2)
     # Historique vide initial
-    hist_path = Path("/root/hermes-kore-fusion/data/background-tasks-history.json")
+    hist_path = Path(f"{KORE_ROOT}/data/background-tasks-history.json")
     with open(hist_path, "w", encoding="utf-8") as f:
         json.dump({"tâches": []}, f, ensure_ascii=False, indent=2)
     print(f"  background-tasks.json écrit ({len(bdata['taches'])} tâches)")

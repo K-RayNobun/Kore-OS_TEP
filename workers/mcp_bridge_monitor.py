@@ -1,23 +1,31 @@
 #!/usr/bin/env python3
+import os as _kore_os
+from pathlib import Path as _KorePath
+
+# Root of the installation: KORE_ROOT when set, otherwise the folder that holds this worker tree.
+KORE_ROOT = _kore_os.environ.get("KORE_ROOT") or str(_KorePath(__file__).resolve().parents[1])
+
 """
 Worker de pont MCP stateless — exécuté par cron ou inotify.
 Surveille l'activité du fichier bridge.jsonl une fois, met à jour .progress, puis quitte.
 """
 import json, os, datetime
 
-BRIDGE_LOG = '/root/.hermes-kore/logs/bridge.jsonl'
-PROGRESS_FILE = '/root/hermes-kore-fusion/data/workers/mcp_bridge_monitor.progress'
+BRIDGE_LOG = f'{KORE_ROOT}/data/logs/bridge.jsonl'
+_kore_os.makedirs(_kore_os.path.dirname(BRIDGE_LOG), exist_ok=True)
+PROGRESS_FILE = f'{KORE_ROOT}/data/workers/mcp_bridge_monitor.progress'
+_kore_os.makedirs(_kore_os.path.dirname(PROGRESS_FILE), exist_ok=True)
 
 def add_entry(direction, msg_type, source, raw, status='info'):
     entry = {
-        'trace_id': f'w_mcp_{datetime.datetime.utcnow().strftime("%Y%m%d_%H%M%S_%f")}',
-        'timestamp': datetime.datetime.utcnow().isoformat() + 'Z',
+        'trace_id': f'w_mcp_{datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S_%f")}',
+        'timestamp': datetime.datetime.now(datetime.timezone.utc).isoformat(),
         'direction': direction,
         'type': msg_type,
         'source': source,
         'raw': str(raw)[:5000],
         'status': status,
-        '_logged_at': datetime.datetime.utcnow().isoformat() + 'Z',
+        '_logged_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
     }
     with open(BRIDGE_LOG, 'a') as f:
         f.write(json.dumps(entry, ensure_ascii=False) + '\n')
@@ -33,7 +41,7 @@ def check_mcp_activity():
             add_entry('system_to_worker', 'mcp_log_empty', 'mcp_bridge_monitor', 'bridge.jsonl vide', 'warning')
             return
         last_entries = [json.loads(l) for l in lines[-5:]]
-        now = datetime.datetime.utcnow()
+        now = datetime.datetime.now(datetime.timezone.utc)
         recent = 0
         for e in last_entries:
             try:
@@ -51,7 +59,7 @@ def main():
     add_entry('system_to_worker', 'worker_start', 'mcp_bridge_monitor', 'Worker de surveillance du pont MCP démarré', 'success')
     check_mcp_activity()
     with open(PROGRESS_FILE, 'w') as f:
-        f.write(datetime.datetime.utcnow().isoformat() + 'Z')
+        f.write(datetime.datetime.now(datetime.timezone.utc).isoformat())
     add_entry('system_to_worker', 'worker_complete', 'mcp_bridge_monitor', 'Worker terminé avec succès', 'success')
 
 if __name__ == '__main__':

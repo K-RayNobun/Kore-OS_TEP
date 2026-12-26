@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+import os as _kore_os
+from pathlib import Path as _KorePath
+
+# Root of the installation: KORE_ROOT when set, otherwise the folder that holds this worker tree.
+KORE_ROOT = _kore_os.environ.get("KORE_ROOT") or str(_KorePath(__file__).resolve().parents[1])
+
 """
 Quota Tracker Worker — Phase 3 de KORE-OS
 
@@ -13,8 +19,8 @@ import os
 import re
 from pathlib import Path
 
-QUOTAS_FILE = Path("/root/hermes-kore-fusion/data/quotas/quotas.json")
-TRACE_LOG = Path("/root/.hermes-kore/logs/bridge.jsonl")
+QUOTAS_FILE = Path(f"{KORE_ROOT}/data/quotas/quotas.json")
+TRACE_LOG = Path(f"{KORE_ROOT}/data/logs/bridge.jsonl")
 
 PROVIDERS = {
     "nvidia": {"nom": "NVIDIA NIM", "limite_min": 60, "limite_jour": 50000},

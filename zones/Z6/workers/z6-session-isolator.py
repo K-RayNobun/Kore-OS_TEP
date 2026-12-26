@@ -1,31 +1,38 @@
 #!/usr/bin/env python3
+import os as _kore_os
+from pathlib import Path as _KorePath
+
+# Root of the installation: KORE_ROOT when set, otherwise the folder that holds this worker tree.
+# Folder that holds the code (bin/ package), independent of the data root.
+KORE_CODE_ROOT = str(_KorePath(__file__).resolve().parents[3])
+KORE_ROOT = _kore_os.environ.get("KORE_ROOT") or str(_KorePath(__file__).resolve().parents[3])
+
 """
 Worker d'isolation de session Z6 stateless — exécuté par cron.
 Isolation des contexts de session une fois, puis quitte.
 """
 import json
 import sys
-sys.path.insert(0, '/root/hermes-kore-fusion')
+sys.path.insert(0, KORE_CODE_ROOT)
 from bin.log_client import send_log
 import os, time
-from datetime import datetime
-
-BRIDGE_LOG = "/root/.hermes-kore/logs/bridge.jsonl"
-SESSIONS_DIR = "/root/hermes-kore-fusion/data/sessions"
-LANES_DIR = "/root/hermes-kore-fusion/data/lanes"
-CONTEXT_DIR = "/root/hermes-kore-fusion/data/session_contexts"
+from datetime import datetime, timezone
+BRIDGE_LOG = f"{KORE_ROOT}/data/logs/bridge.jsonl"
+SESSIONS_DIR = f"{KORE_ROOT}/data/sessions"
+LANES_DIR = f"{KORE_ROOT}/data/lanes"
+CONTEXT_DIR = f"{KORE_ROOT}/data/session_contexts"
 
 
 def add_entry(direction, msg_type, source, raw, status='info'):
     entry = {
         'trace_id': 'w_%s_%d_%s' % (source, int(time.time()*1000), __import__('uuid').uuid4().hex[:6]),
-        'timestamp': datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+        'timestamp': datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
         'direction': direction,
         'type': msg_type,
         'source': source,
         'raw': str(raw)[:5000],
         'status': status,
-        '_logged_at': datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+        '_logged_at': datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
     }
     os.makedirs(os.path.dirname(BRIDGE_LOG), exist_ok=True)
     send_log(entry)
@@ -42,8 +49,8 @@ def ensure_session_context(session_id, lane_id=None):
     context = {
         "session_id": session_id,
         "lane_id": lane_id,
-        "created_at": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-        "last_accessed": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+        "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+        "last_accessed": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
         "variables": {},
         "worker_assignments": [],
         "instruction_history": [],
@@ -53,7 +60,7 @@ def ensure_session_context(session_id, lane_id=None):
     with open(ctx_file, "w") as f:
         json.dump(context, f, indent=2, ensure_ascii=False)
 
-    write_trace_entry(
+    add_entry(
         "system_to_system",
         "session_context_created",
         "z6-session-isolator",
@@ -72,7 +79,7 @@ def update_session_context(session_id, key, value):
     with open(ctx_file, "r") as f:
         context = json.load(f)
     context["variables"][key] = value
-    context["last_accessed"] = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    context["last_accessed"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
     with open(ctx_file, "w") as f:
         json.dump(context, f, indent=2, ensure_ascii=False)
     return True
@@ -93,7 +100,7 @@ def assign_worker_to_session(session_id, worker_id, lane_id):
     with open(ctx_file, "r") as f:
         context = json.load(f)
     if context.get("lane_id") and context["lane_id"] != lane_id:
-        write_trace_entry(
+        add_entry(
             "system_to_system",
             "session_lane_mismatch",
             "z6-session-isolator",
@@ -102,13 +109,13 @@ def assign_worker_to_session(session_id, worker_id, lane_id):
             {"session_id": session_id, "worker_id": worker_id, "session_lane": context.get("lane_id"), "requested_lane": lane_id},
         )
         return False
-    assignment = {"worker_id": worker_id, "lane_id": lane_id, "assigned_at": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%fZ")}
+    assignment = {"worker_id": worker_id, "lane_id": lane_id, "assigned_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")}
     if assignment not in context["worker_assignments"]:
         context["worker_assignments"].append(assignment)
-    context["last_accessed"] = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    context["last_accessed"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
     with open(ctx_file, "w") as f:
         json.dump(context, f, indent=2, ensure_ascii=False)
-    write_trace_entry(
+    add_entry(
         "system_to_system",
         "worker_assigned",
         "z6-session-isolator",
@@ -141,9 +148,9 @@ def main():
     n = isolate_all_sessions()
     add_entry("system_to_worker", "sessions_isolated", "z6-session-isolator", "%d session(s) isolée(s)" % n, "success" if n > 0 else "info")
 
-    PROGRESS_FILE = "/root/hermes-kore-fusion/cron/monitoring/z6-session-isolator.progress"
+    PROGRESS_FILE = f"{KORE_ROOT}/cron/monitoring/z6-session-isolator.progress"
     with open(PROGRESS_FILE, 'w') as f:
-        json.dump({'worker': 'z6-session-isolator', 'zone': '6', 'progress_pct': 100, 'detail': '%d sessions isolées' % n, 'updated_at': datetime.utcnow().isoformat() + 'Z'}, f)
+        json.dump({'worker': 'z6-session-isolator', 'zone': '6', 'progress_pct': 100, 'detail': '%d sessions isolées' % n, 'updated_at': datetime.now(timezone.utc).isoformat()}, f)
 
     add_entry("system_to_worker", "worker_complete", "z6-session-isolator", "Worker termine avec succs")
 

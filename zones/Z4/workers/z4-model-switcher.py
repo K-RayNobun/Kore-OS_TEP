@@ -1,17 +1,25 @@
 #!/usr/bin/env python3
+import os as _kore_os
+from pathlib import Path as _KorePath
+
+# Root of the installation: KORE_ROOT when set, otherwise the folder that holds this worker tree.
+# Folder that holds the code (bin/ package), independent of the data root.
+KORE_CODE_ROOT = str(_KorePath(__file__).resolve().parents[3])
+KORE_ROOT = _kore_os.environ.get("KORE_ROOT") or str(_KorePath(__file__).resolve().parents[3])
+
 """
 Worker de switching de modèles Z4 stateless — exécuté par cron.
 Vérifie les quotas et bascule les modèles des workers une fois, met à jour .progress, puis quitte.
 """
 import json
 import sys
-sys.path.insert(0, '/root/hermes-kore-fusion')
+sys.path.insert(0, KORE_CODE_ROOT)
 from bin.log_client import send_log
 import os
 
-BRIDGE_LOG = "/root/.hermes-kore/logs/bridge.jsonl"
-WORKERS_DIR = "/root/hermes-kore-fusion/data/workers"
-QUOTAS_FILE = "/root/hermes-kore-fusion/data/skills/quotas_config.json"
+BRIDGE_LOG = f"{KORE_ROOT}/data/logs/bridge.jsonl"
+WORKERS_DIR = f"{KORE_ROOT}/data/workers"
+QUOTAS_FILE = f"{KORE_ROOT}/data/skills/quotas_config.json"
 
 # Mapping modèle -> provider
 MODEL_PROVIDER_MAP = {
@@ -27,19 +35,20 @@ PROVIDER_MODELS = {
     "deepseek": ["deepseek-v4.1-flash"],
 }
 
-PROGRESS_FILE = "/root/hermes-kore-fusion/cron/monitoring/z4-model-switcher.progress"
+PROGRESS_FILE = f"{KORE_ROOT}/cron/monitoring/z4-model-switcher.progress"
+_kore_os.makedirs(_kore_os.path.dirname(PROGRESS_FILE), exist_ok=True)
 
 
 def add_entry(direction, msg_type, source, raw, status='info'):
     entry = {
         'trace_id': 'w_%s_%d_%s' % (source, int(time.time()*1000), __import__('uuid').uuid4().hex[:6]),
-        'timestamp': __import__('datetime').datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+        'timestamp': __import__('datetime').datetime.now(__import__('datetime').timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
         'direction': direction,
         'type': msg_type,
         'source': source,
         'raw': str(raw)[:5000],
         'status': status,
-        '_logged_at': __import__('datetime').datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+        '_logged_at': __import__('datetime').datetime.now(__import__('datetime').timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
     }
     os.makedirs(os.path.dirname(BRIDGE_LOG), exist_ok=True)
     send_log(entry)
@@ -98,13 +107,13 @@ def switch_model_for_worker(worker_id, worker_data, quotas):
 def write_trace_entry(direction, msg_type, source, raw, status="success", extra=None):
     entry = {
         "trace_id": "w_%s_%d_%s" % (source, int(time.time()*1000), __import__('uuid').uuid4().hex[:6]),
-        "timestamp": __import__('datetime').datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+        "timestamp": __import__('datetime').datetime.now(__import__('datetime').timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
         "direction": direction,
         "type": msg_type,
         "source": source,
         "raw": str(raw)[:5000],
         "status": status,
-        "_logged_at": __import__('datetime').datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+        "_logged_at": __import__('datetime').datetime.now(__import__('datetime').timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
     }
     if extra:
         entry.update(extra)
@@ -130,7 +139,7 @@ def process_workers():
         switch = switch_model_for_worker(worker.get("id", fname), worker, quotas)
         if switch:
             worker["model_actif"] = switch["new_model"]
-            worker["derniere_maj"] = __import__('datetime').datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+            worker["derniere_maj"] = __import__('datetime').datetime.now(__import__('datetime').timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
             with open(fpath, "w") as f:
                 json.dump(worker, f, indent=2, ensure_ascii=False)
 
@@ -165,7 +174,7 @@ def main():
         add_entry('system_to_worker', 'model_switches', 'z4-model-switcher', 'Aucun changement de modèle', 'info')
 
     with open(PROGRESS_FILE, 'w') as f:
-        json.dump({'worker': 'z4-model-switcher', 'zone': '4', 'progress_pct': 100, 'detail': 'Terminé', 'updated_at': __import__('datetime').datetime.utcnow().isoformat() + 'Z'}, f)
+        json.dump({'worker': 'z4-model-switcher', 'zone': '4', 'progress_pct': 100, 'detail': 'Terminé', 'updated_at': __import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat()}, f)
 
     add_entry('system_to_worker', 'worker_complete', 'z4-model-switcher', 'Worker terminé avec succès')
 

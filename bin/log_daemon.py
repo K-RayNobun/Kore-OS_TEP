@@ -1,13 +1,21 @@
+import os as _kore_os
+from pathlib import Path as _KorePath
+
+# Root of the installation: KORE_ROOT when set, otherwise the folder that holds this worker tree.
+KORE_ROOT = _kore_os.environ.get("KORE_ROOT") or str(_KorePath(__file__).resolve().parents[1])
+
 import asyncio
 import json
 import os
 import signal
+import socket
+import stat
 import sqlite3
 import sys
 import time
 
 SOCKET_PATH = '/tmp/hermes_log.sock'
-DB_PATH = '/root/hermes-kore-fusion/data/logs.db'
+DB_PATH = f'{KORE_ROOT}/data/logs.db'
 BATCH_SIZE = 100
 BATCH_FLUSH_INTERVAL = 0.5  # seconds
 
@@ -85,12 +93,23 @@ class LogAggregator:
     async def run(self):
         self.init_db()
         
-        # Remove old socket if exists
+        # Le fichier existant est remplacé seulement s'il reste un socket orphelin :
+        # un démon déjà en écoute (connexion possible) ou un fichier ordinaire arrête le démarrage.
         if os.path.exists(SOCKET_PATH):
+            if not stat.S_ISSOCK(os.lstat(SOCKET_PATH).st_mode):
+                raise SystemExit(f"[LogDaemon] {SOCKET_PATH} existe et n'est pas un socket")
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+                    probe.connect(SOCKET_PATH)
+                raise SystemExit(f"[LogDaemon] Un autre démon écoute déjà sur {SOCKET_PATH}")
+            except (ConnectionRefusedError, FileNotFoundError):
+                pass
             os.unlink(SOCKET_PATH)
 
         server = await asyncio.start_unix_server(
             self.handle_client, path=SOCKET_PATH)
+        # Le socket reçoit les journaux de tout le système : réservé au compte du démon.
+        os.chmod(SOCKET_PATH, 0o600)
         
         print(f"[LogDaemon] Démarré - Socket: {SOCKET_PATH}")
         

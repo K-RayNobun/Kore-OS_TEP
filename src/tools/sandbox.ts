@@ -2,11 +2,16 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { sandboxRunner } from "../utils/sandbox_runner.js";
 import { SecurityGuard } from "../utils/security_guard.js";
+import { trackMissionProcess, untrackMissionProcess } from "../utils/process_registry.js";
 
 export class SecureSandbox {
     private guard = new SecurityGuard();
 
-    public runIsolatedBinary(binaryPath: string, args: string[] = [], options: { cpuTimeMs?: number; memoryMb?: number } = {}): Promise<string> {
+    public runIsolatedBinary(
+        binaryPath: string,
+        args: string[] = [],
+        options: { cpuTimeMs?: number; memoryMb?: number; missionId?: string | undefined } = {}
+    ): Promise<string> {
         const safePath = this.guard.validateAndResolvePath(binaryPath);
         
         const result = sandboxRunner.run(safePath, args, {
@@ -14,7 +19,9 @@ export class SecureSandbox {
             memoryMb: options.memoryMb || 512
         });
 
-        return result.promise;
+        // The pid is registered so an operator pause, cancel or interrupt stops the binary too.
+        trackMissionProcess(options.missionId, result.pid, "sandbox", [result.tempDir]);
+        return result.promise.finally(() => untrackMissionProcess(options.missionId));
     }
 }
 

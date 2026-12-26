@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+import os as _kore_os
+from pathlib import Path as _KorePath
+
+# Root of the installation: KORE_ROOT when set, otherwise the folder that holds this worker tree.
+KORE_ROOT = _kore_os.environ.get("KORE_ROOT") or str(_KorePath(__file__).resolve().parents[1])
+
 """
 VPS Monitor Worker — Phase 3 de KORE-OS
 
@@ -13,7 +19,7 @@ import os
 import time
 from pathlib import Path
 
-DATA_FILE = Path("/root/hermes-kore-fusion/data/telemetry/telemetry.json")
+DATA_FILE = Path(f"{KORE_ROOT}/data/telemetry/telemetry.json")
 
 
 def read_cpu_percent():

@@ -1,3 +1,6 @@
+import * as path from "node:path";
+import { ALLOWED_ROOTS } from "./security_guard.js";
+
 export interface ReformulatedTool {
   step: number;
   tool: string;
@@ -49,9 +52,6 @@ export class PromptReformulator {
     if ((lower.match(/\band\b/gi)?.length ?? 0) >= 2) {
       return "multi_step_mission";
     }
-if (lower.includes("and") && (lower.match(/\band\b/gi)?.length ?? 0) >= 2) {
-      return "multi_step_mission";
-    }
     if (lower.includes("log") && lower.includes("metric") && !lower.includes("and")) {
       return "metrics_logging";
     }
@@ -62,12 +62,9 @@ if (lower.includes("and") && (lower.match(/\band\b/gi)?.length ?? 0) >= 2) {
     const platforms = ["facebook", "linkedin", "twitter", "instagram"];
     const foundPlatform = platforms.find(p => prompt.toLowerCase().includes(p)) || "generic";
     
-    const words = prompt.split(/\s+/);
-    let campaign = "unknown_campaign";
-    const hiluxIndex = words.findIndex(w => /hilux/i.test(w));
-    if (hiluxIndex >= 0) {
-      campaign = [words[hiluxIndex], words[hiluxIndex + 1] || "", words[hiluxIndex + 2] || ""].join(" ").replace(/[.,]/g, '').trim();
-    }
+    // "campaign <name>": up to three words after the keyword, otherwise no name is invented.
+    const campaignMatch = /campaign\s+(?:for\s+|called\s+|named\s+)?([A-Za-z0-9'&-]+(?:\s+[A-Za-z0-9'&-]+){0,2})/i.exec(prompt);
+    const campaign = (campaignMatch?.[1] || "").replace(/[.,]/g, "").trim();
     
     return {
       content_type: "text",
@@ -99,7 +96,7 @@ if (lower.includes("and") && (lower.match(/\band\b/gi)?.length ?? 0) >= 2) {
     
     return {
       inputPath: pathMatch?.[0] || null,
-      platform: foundPlatform
+      platform: foundPlatform === "linkedin" ? "linkedin_document" : foundPlatform === "facebook" ? "facebook_feed" : foundPlatform === "instagram" ? "instagram_reels" : "standard_image"
     };
   }
 
@@ -131,7 +128,7 @@ if (lower.includes("and") && (lower.match(/\band\b/gi)?.length ?? 0) >= 2) {
     return steps.length > 1 ? steps : [prompt];
   }
 
-  private generateToolChain(category: PromptCategory, prompt: string): ReformulatedTool[] {
+  private generateToolChain(category: PromptCategory, prompt: string, missionId: string): ReformulatedTool[] {
     switch (category) {
       case "social_media_content":
         const social = this.extractSocialMediaData(prompt);
@@ -140,7 +137,7 @@ if (lower.includes("and") && (lower.match(/\band\b/gi)?.length ?? 0) >= 2) {
             step: 1,
             tool: "WRITE_TECHNICAL_REPORT",
             parameters: {
-              missionId: this.extractMissionId(),
+              missionId,
               entry: `{"status": "content_generation_needed", "platform": "${social.platform}", "campaign": "${social.campaign}", "hashtags": ${social.hashtags}, "cta": ${social.cta}}`
             },
             depends_on_step: null,
@@ -150,7 +147,7 @@ if (lower.includes("and") && (lower.match(/\band\b/gi)?.length ?? 0) >= 2) {
             step: 2,
             tool: "WRITE_EXECUTIVE_REPORT",
             parameters: {
-              missionId: this.extractMissionId(),
+              missionId,
               summary: "Generated social media content for campaign"
             },
             depends_on_step: 1,
@@ -189,8 +186,8 @@ if (lower.includes("and") && (lower.match(/\band\b/gi)?.length ?? 0) >= 2) {
             tool: "OPTIMIZE_MARKETING_ASSETS",
             parameters: {
               inputPath: asset.inputPath,
-              platform: asset.platform as "linkedin_document" | "facebook_feed" | "instagram_reels" | "standard_image",
-              outputDirectory: "/home/elo/workspace/optimized_out"
+              platform: asset.platform,
+              outputDirectory: path.join(ALLOWED_ROOTS.WORKSPACE, "optimized_out")
             },
             depends_on_step: null,
             output_marker: "OPTIMIZED_PATH|||"
@@ -222,7 +219,7 @@ if (lower.includes("and") && (lower.match(/\band\b/gi)?.length ?? 0) >= 2) {
           const step = steps[i];
           if (!step) continue;
           const stepCat = this.detectCategory(step);
-          const stepTools = this.generateToolChain(stepCat, step);
+          const stepTools = this.generateToolChain(stepCat, step, missionId);
           
           stepTools.forEach((t, idx) => {
             tools.push({
@@ -241,7 +238,7 @@ if (lower.includes("and") && (lower.match(/\band\b/gi)?.length ?? 0) >= 2) {
             step: 1,
             tool: "STAGE_SECURE_BACKUP",
             parameters: {
-              sourcePath: "/home/elo/workspace",
+              sourcePath: ALLOWED_ROOTS.WORKSPACE,
               backupName: `pre_operation_backup_${Date.now()}`
             },
             depends_on_step: null,
@@ -250,20 +247,8 @@ if (lower.includes("and") && (lower.match(/\band\b/gi)?.length ?? 0) >= 2) {
         ];
 
       case "code_implementation":
-        const filePathMatch = /\/home\/elo\/workspace\/[^\s]+/i.exec(prompt);
-        return [
-          {
-            step: 1,
-            tool: "PATCH_FILE_DIFF",
-            parameters: {
-              targetPath: filePathMatch?.[0] || "/home/elo/workspace/src/active_module.ts",
-              searchBlock: "",
-              replacementBlock: ""
-            },
-            depends_on_step: null,
-            output_marker: "PATCH_PREPARED|||"
-          }
-        ];
+        // A patch needs the text to replace; the agent loop handles code requests with its own tools.
+        return [];
 
       default:
         return [
@@ -271,8 +256,8 @@ if (lower.includes("and") && (lower.match(/\band\b/gi)?.length ?? 0) >= 2) {
             step: 1,
             tool: "WRITE_TECHNICAL_REPORT",
             parameters: {
-              missionId: this.extractMissionId(),
-              entry: `{"raw_prompt": "${prompt.replace(/"/g, '\\"')}", "status": "passed_to_llm"}`
+              missionId,
+              entry: JSON.stringify({ raw_prompt: prompt, status: "handed_to_agent" })
             },
             depends_on_step: null,
             output_marker: null
@@ -284,14 +269,24 @@ if (lower.includes("and") && (lower.match(/\band\b/gi)?.length ?? 0) >= 2) {
   reformulate(prompt: string, missionIdOverride?: string): ReformulatedPrompt {
     const missionId = missionIdOverride || this.extractMissionId();
     const category = this.detectCategory(prompt);
-    const toolChain = this.generateToolChain(category, prompt);
+    const toolChain = this.generateToolChain(category, prompt, missionId);
 
     if (toolChain.length === 0) {
+      const missing: Record<PromptCategory, string> = {
+        asset_optimization: "a file path under the workspace (the input asset)",
+        browser_flow: "a URL starting with http:// or https://",
+        code_implementation: "the file path and the exact text to replace (search block and replacement block)",
+        backup_operation: "a directory to snapshot",
+        social_media_content: "a campaign and a platform",
+        metrics_logging: "numeric impressions, clicks and conversions",
+        multi_step_mission: "at least two steps separated by 'and'",
+        unknown: "an action the engine can perform"
+      };
       return {
         mission_id: missionId,
         status: "VALIDATION_ERROR",
         tool_chain: [],
-        validation_errors: ["Missing required parameters for tool execution"]
+        validation_errors: [missing[category]]
       };
     }
 
