@@ -243,6 +243,53 @@ export const NakSchema = z.object({
   })
 });
 
+// ── Agent fleet supervision (administrator ↔ operator PWA) ───────────────────
+export const FleetUpdateSchema = z.object({
+  type: z.literal("fleet_update"),
+  session_id: z.string().optional(),
+  payload: z.object({
+    harnesses: z.array(z.object({
+      id: z.string(),
+      name: z.string(),
+      kind: z.string(),
+      status: z.string(),
+      capabilities: z.array(z.string()),
+      skills: z.array(z.string()),
+      current_mission_id: z.string().nullable().optional(),
+      last_heartbeat_at: z.string().nullable().optional()
+    })),
+    skills: z.array(z.object({
+      id: z.string(),
+      name: z.string(),
+      description: z.string(),
+      capabilities: z.array(z.string())
+    }))
+  })
+});
+
+export const HarnessEventSchema = z.object({
+  type: z.literal("harness_event"),
+  session_id: z.string().optional(),
+  payload: z.object({
+    event: z.enum(["registered", "offline", "dead", "pruned", "skill_granted", "skill_revoked", "assigned", "released"]),
+    harness_id: z.string(),
+    harness_name: z.string().optional(),
+    detail: z.string().optional()
+  })
+});
+
+export const AgentFeedbackSchema = z.object({
+  type: z.literal("agent_feedback"),
+  session_id: z.string().optional(),
+  payload: z.object({
+    harness_id: z.string(),
+    mission_id: z.string().optional(),
+    rating: z.enum(["good", "bad"]),
+    comment: z.string().max(2000).optional(),
+    learned_skill: z.string().max(2000).optional()
+  })
+});
+
 export const FrameSchema = z.union([
   PromptSubmitSchema,
   HumanDirectiveSchema,
@@ -266,6 +313,9 @@ export const FrameSchema = z.union([
   TelemetryResponseSchema,
   MissionCompleteSchema,
   TelemetryHeartbeatSchema,
+  FleetUpdateSchema,
+  HarnessEventSchema,
+  AgentFeedbackSchema,
   AckSchema,
   NakSchema
 ]);

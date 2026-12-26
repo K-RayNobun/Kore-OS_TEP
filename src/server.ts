@@ -92,6 +92,22 @@ const fastify = Fastify({
   bodyLimit: Number(process.env.KORE_BODY_LIMIT || 1024 * 1024),
 });
 
+// A DELETE (or any request) with a JSON content-type but an empty body is
+// legal and must not be answered 400 by the JSON parser.
+fastify.addContentTypeParser(
+  "application/json",
+  { parseAs: "string" },
+  (req, body, done) => {
+    if (body === "" || body === undefined) return done(null, undefined);
+    try {
+      done(null, JSON.parse(body as string));
+    } catch (err: any) {
+      err.statusCode = 400;
+      done(err, undefined);
+    }
+  }
+);
+
 await fastify.register(websocket);
 
 const corsOrigins = (process.env.KORE_CORS_ORIGIN || "http://localhost:5173,http://localhost:3000")
@@ -371,6 +387,93 @@ fastify.get("/api/v1/missions/:id/decisions", async (request, reply) => {
 fastify.get("/api/v1/interruptions", async () => db.getRecentInterruptions(200).map((r: any) => serializeInterruption(r)));
 
 fastify.get("/api/v1/artifacts", async () => db.getRecentArtifacts(200));
+
+// ── Agent fleet: the managed harnesses and their skills ──────────────────────
+// The gateway talks to the same registry tables as the engine (both processes
+// share the SQLite file), so an agent can register through REST and be seen by
+// the supervisor loop immediately.
+fastify.get("/api/v1/fleet/harnesses", async () => {
+  const { ensureHarnessSchema, listHarnesses } = await import("./utils/harness_registry.js");
+  ensureHarnessSchema();
+  return { harnesses: listHarnesses() };
+});
+
+fastify.post("/api/v1/fleet/harnesses", async (request, reply) => {
+  const { ensureHarnessSchema, registerHarness } = await import("./utils/harness_registry.js");
+  ensureHarnessSchema();
+  const body = (request.body as any) || {};
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  if (!name || name.length > 128) {
+    return reply.status(400).send({ status: "error", message: "name is required (max 128 chars)" });
+  }
+  const capabilities = Array.isArray(body.capabilities)
+    ? body.capabilities.filter((c: unknown) => typeof c === "string").slice(0, 32)
+    : [];
+  try {
+    const harness = registerHarness({
+      name,
+      kind: typeof body.kind === "string" ? body.kind : undefined,
+      endpoint: typeof body.endpoint === "string" ? body.endpoint : undefined,
+      capabilities,
+      metadata: body.metadata && typeof body.metadata === "object" && !Array.isArray(body.metadata) ? body.metadata : {},
+    });
+    // The engine's supervisor re-broadcasts the fleet on its next sweep; the
+    // registration is acknowledged right away.
+    return reply.status(201).send({ status: "ok", harness });
+  } catch (error: any) {
+    return reply.status(400).send({ status: "error", message: error.message });
+  }
+});
+
+fastify.post("/api/v1/fleet/harnesses/:id/heartbeat", async (request, reply) => {
+  const { ensureHarnessSchema, heartbeatHarness } = await import("./utils/harness_registry.js");
+  ensureHarnessSchema();
+  const id = String((request.params as any).id || "");
+  const body = (request.body as any) || {};
+  const missionId = typeof body.mission_id === "string" && body.mission_id ? body.mission_id : undefined;
+  const harness = heartbeatHarness(id, missionId);
+  if (!harness) return reply.status(404).send({ status: "error", message: "harness not found" });
+  return { status: "ok", harness };
+});
+
+fastify.delete("/api/v1/fleet/harnesses/:id", async (request, reply) => {
+  const { ensureHarnessSchema, unregisterHarness } = await import("./utils/harness_registry.js");
+  ensureHarnessSchema();
+  const id = String((request.params as any).id || "");
+  if (!unregisterHarness(id)) return reply.status(404).send({ status: "error", message: "harness not found" });
+  return { status: "ok" };
+});
+
+fastify.get("/api/v1/fleet/skills", async () => {
+  const { ensureSkillSchema, listSkills, refreshSkillLibrary } = await import("./utils/skill_library.js");
+  ensureSkillSchema();
+  refreshSkillLibrary();
+  return { skills: listSkills() };
+});
+
+// Feedback about a managed agent; a learned lesson becomes a fleet-wide skill.
+fastify.post("/api/v1/fleet/feedback", async (request, reply) => {
+  const body = (request.body as any) || {};
+  if (typeof body.harness_id !== "string" || !body.harness_id) {
+    return reply.status(400).send({ status: "error", message: "harness_id is required" });
+  }
+  if (body.rating !== "good" && body.rating !== "bad") {
+    return reply.status(400).send({ status: "error", message: "rating must be good or bad" });
+  }
+  // Forwarded to the engine, which owns the supervisor (single writer of the
+  // feedback log and the learned-skill library).
+  await sendIpcFrame(JSON.stringify({
+    type: "agent_feedback",
+    payload: {
+      harness_id: body.harness_id.slice(0, 64),
+      mission_id: typeof body.mission_id === "string" ? body.mission_id.slice(0, 128) : undefined,
+      rating: body.rating,
+      comment: typeof body.comment === "string" ? body.comment.slice(0, 2000) : undefined,
+      learned_skill: typeof body.learned_skill === "string" ? body.learned_skill.slice(0, 2000) : undefined,
+    }
+  }));
+  return { status: "queued" };
+});
 
 fastify.get("/api/v1/processes", async () => {
   const { execFile } = await import("node:child_process");
@@ -1054,6 +1157,8 @@ function handleIpcFrame(frame: any): void {
     case "interruption":
     case "alert":
     case "tool_execution":
+    case "fleet_update":   // fleet snapshots are shown in the Agents tab
+    case "harness_event":  // live agent lifecycle events (offline, dead, assigned…)
       forward(interventionClients);
       return;
     case "state_change":

@@ -39,6 +39,8 @@ import { PriorityQueue, type MissionRunResult } from "./utils/priority_queue.js"
 import { ResourceGuard } from "./utils/resource_guard.js";
 import { MigrationRunner } from "./utils/migrations.js";
 import { Heartbeat } from "./utils/heartbeat.js";
+import { FleetSupervisor } from "./utils/fleet_supervisor.js";
+import { fleetSupervisorRef } from "./utils/fleet_supervisor_ref.js";
 import { callGemini } from "./utils/llm_client.js";
 import { ALLOWED_ROOTS } from "./utils/security_guard.js";
 import { setProcessTracker } from "./utils/process_registry.js";
@@ -53,6 +55,8 @@ const DEFAULT_MISSION_BUDGET = 50_000;
 const MAX_ATTRIBUTES_CHARS = 65_536;
 
 const ipcPipe = new IpcPipe();
+const fleetSupervisor = new FleetSupervisor(ipcPipe, (frame) => ipcPipe.send(frame));
+fleetSupervisorRef.set(fleetSupervisor);
 const stateMachine = new EngineStateMachine(ipcPipe.send.bind(ipcPipe));
 setAgentLoopStateBroadcaster((state) => stateMachine.setMissionState((state as any).mission_id || "unknown", state.state as any, state as any));
 
@@ -660,6 +664,13 @@ function handleInboundFrame(frame: IpcFrame): void {
       }
       return;
     }
+    case "agent_feedback": {
+      const result = fleetSupervisor.recordFeedback(typed.payload);
+      if (!result.ok) {
+        ipcPipe.send({ type: "alert", payload: { severity: "warning", message: `Feedback refused: ${result.error}` } });
+      }
+      return;
+    }
     default:
       // ack, nak and engine-only frame types need no processing here.
       return;
@@ -725,6 +736,7 @@ function shutdown(signal: string): void {
   console.error(`[ENGINE] ${signal} received, shutting down`);
   scheduler.stop();
   heartbeat.stop();
+  fleetSupervisor.stop();
   resourceGuard.stop();
   for (const timeout of activeTimers.values()) clearTimeout(timeout);
   activeTimers.clear();
@@ -751,6 +763,7 @@ async function main(): Promise<void> {
   ipcPipe.onIncoming(handleInboundFrame);
 
   heartbeat.start();
+  fleetSupervisor.start();
 
   const transport = new StdioServerTransport();
   await server.connect(transport);

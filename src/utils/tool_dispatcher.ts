@@ -29,7 +29,11 @@ export type ToolAction =
   | "LOG_CAMPAIGN_METRICS"
   | "RECORD_GIT_MILESTONE"
   | "REFORMULATE_PROMPT"
-  | "SYS_INSPECT";
+  | "SYS_INSPECT"
+  | "FLEET_LIST"
+  | "FLEET_DELEGATE"
+  | "FLEET_GRANT_SKILL"
+  | "FLEET_FEEDBACK";
 
 const telemetrySchema = z.object({
   action: z.literal("GET_SYSTEM_TELEMETRY")
@@ -140,6 +144,33 @@ const sysInspectSchema = z.object({
   missionId: z.string().optional()
 });
 
+const fleetListSchema = z.object({
+  action: z.literal("FLEET_LIST")
+});
+
+const fleetDelegateSchema = z.object({
+  action: z.literal("FLEET_DELEGATE"),
+  task: z.string().min(1).max(4000),
+  requiredCapabilities: z.array(z.string().max(64)).max(16).optional(),
+  harnessId: z.string().max(64).optional(),
+  skillIds: z.array(z.string().max(64)).max(16).optional()
+});
+
+const fleetGrantSkillSchema = z.object({
+  action: z.literal("FLEET_GRANT_SKILL"),
+  harnessId: z.string().min(1).max(64),
+  skillId: z.string().min(1).max(64),
+  granted: z.boolean()
+});
+
+const fleetFeedbackSchema = z.object({
+  action: z.literal("FLEET_FEEDBACK"),
+  harnessId: z.string().min(1).max(64),
+  rating: z.enum(["good", "bad"]),
+  comment: z.string().max(2000).optional(),
+  learnedSkill: z.string().max(2000).optional()
+});
+
 export interface ToolResult {
   status: string;
   /** Why a FAILED result failed: validation, unknown_action, execution or aborted. */
@@ -167,7 +198,11 @@ const schemaMap: Record<string, { schema: z.ZodTypeAny; name: string }> = {
   "LOG_CAMPAIGN_METRICS": { schema: metricsSchema, name: "metricsSchema" },
   "RECORD_GIT_MILESTONE": { schema: milestoneSchema, name: "milestoneSchema" },
   "REFORMULATE_PROMPT": { schema: reformulateSchema, name: "reformulateSchema" },
-  "SYS_INSPECT": { schema: sysInspectSchema, name: "sysInspectSchema" }
+  "SYS_INSPECT": { schema: sysInspectSchema, name: "sysInspectSchema" },
+  "FLEET_LIST": { schema: fleetListSchema, name: "fleetListSchema" },
+  "FLEET_DELEGATE": { schema: fleetDelegateSchema, name: "fleetDelegateSchema" },
+  "FLEET_GRANT_SKILL": { schema: fleetGrantSkillSchema, name: "fleetGrantSkillSchema" },
+  "FLEET_FEEDBACK": { schema: fleetFeedbackSchema, name: "fleetFeedbackSchema" }
 };
 
 const toolInstances = {
@@ -407,6 +442,117 @@ export async function dispatchTool(action: ToolAction, rawParams: unknown, conte
         };
       }
 
+      case "FLEET_LIST": {
+        const { listHarnesses } = await import("./harness_registry.js");
+        const { listSkills } = await import("./skill_library.js");
+        return {
+          status: "SUCCESS",
+          output: { harnesses: listHarnesses(), skills: listSkills().map(({ id, name, description, capabilities }) => ({ id, name, description, capabilities })) },
+          executionTimeMs: Date.now() - startTime,
+          schema_used: schemaEntry.name
+        };
+      }
+
+      case "FLEET_DELEGATE": {
+        const { pickHarness, getHarness, setHarnessStatus, setHarnessSkill } = await import("./harness_registry.js");
+        const { readSkillBody } = await import("./skill_library.js");
+        const { randomUUID } = await import("node:crypto");
+        const harness = v.harnessId
+          ? getHarness(v.harnessId)
+          : pickHarness(v.requiredCapabilities || []);
+        if (!harness) {
+          return {
+            status: "FAILED",
+            failure_kind: "execution",
+            error: "No active harness matches; register one first (FLEET_LIST shows the fleet)",
+            executionTimeMs: Date.now() - startTime,
+            schema_used: schemaEntry.name
+          };
+        }
+        // Skills can be granted for this task then included in the brief.
+        const granted: string[] = [];
+        for (const skillId of v.skillIds || []) {
+          setHarnessSkill(harness.id, skillId, true);
+          granted.push(skillId);
+        }
+        const briefSections: string[] = [`TASK: ${v.task}`];
+        for (const skillId of granted) {
+          const body = readSkillBody(skillId);
+          if (body) briefSections.push(`SKILL ${skillId}:\n${body}`);
+        }
+        const brief = briefSections.join("\n\n");
+        const assignmentId = `assignment-${randomUUID().slice(0, 8)}`;
+        setHarnessStatus(harness.id, "BUSY", context.missionId ?? null);
+        return {
+          status: "SUCCESS",
+          output: {
+            assignment_id: assignmentId,
+            harness: { id: harness.id, name: harness.name, kind: harness.kind, capabilities: harness.capabilities },
+            brief,
+            brief_chars: brief.length,
+            skills_included: granted
+          },
+          executionTimeMs: Date.now() - startTime,
+          schema_used: schemaEntry.name
+        };
+      }
+
+      case "FLEET_GRANT_SKILL": {
+        const { setHarnessSkill } = await import("./harness_registry.js");
+        const updated = setHarnessSkill(v.harnessId, v.skillId, v.granted);
+        if (!updated) {
+          return {
+            status: "FAILED",
+            failure_kind: "execution",
+            error: `Harness not found: ${v.harnessId}`,
+            executionTimeMs: Date.now() - startTime,
+            schema_used: schemaEntry.name
+          };
+        }
+        return {
+          status: "SUCCESS",
+          output: { harness_id: updated.id, skills: updated.skills },
+          executionTimeMs: Date.now() - startTime,
+          schema_used: schemaEntry.name
+        };
+      }
+
+      case "FLEET_FEEDBACK": {
+        // Feedback flows through the supervisor so learned skills are saved.
+        const { fleetSupervisorRef } = await import("./fleet_supervisor_ref.js");
+        const sup = fleetSupervisorRef.get();
+        if (!sup) {
+          return {
+            status: "FAILED",
+            failure_kind: "execution",
+            error: "Fleet supervisor not running",
+            executionTimeMs: Date.now() - startTime,
+            schema_used: schemaEntry.name
+          };
+        }
+        const result = sup.recordFeedback({
+          harness_id: v.harnessId,
+          rating: v.rating,
+          comment: v.comment,
+          learned_skill: v.learnedSkill
+        });
+        if (!result.ok) {
+          return {
+            status: "FAILED",
+            failure_kind: "execution",
+            error: result.error || "feedback refused",
+            executionTimeMs: Date.now() - startTime,
+            schema_used: schemaEntry.name
+          };
+        }
+        return {
+          status: "SUCCESS",
+          output: { recorded: true },
+          executionTimeMs: Date.now() - startTime,
+          schema_used: schemaEntry.name
+        };
+      }
+
       default:
         return {
           status: "FAILED",
@@ -444,7 +590,11 @@ export function getAvailableActions(): { action: ToolAction; description: string
     { action: "LOG_CAMPAIGN_METRICS", description: "Log campaign performance metrics" },
     { action: "RECORD_GIT_MILESTONE", description: "Record a Git milestone in the metrics ledger" },
     { action: "REFORMULATE_PROMPT", description: "Transform raw prompts into structured tool chains" },
-    { action: "SYS_INSPECT", description: "Unified system instrumentation utility to query environment state, read AST skeletons, or retrieve forensic runtime logs" }
+    { action: "SYS_INSPECT", description: "Unified system instrumentation utility to query environment state, read AST skeletons, or retrieve forensic runtime logs" },
+    { action: "FLEET_LIST", description: "List the managed agent fleet and the skill library" },
+    { action: "FLEET_DELEGATE", description: "Delegate a task to the best-matching managed agent, with optional skills injected into the brief" },
+    { action: "FLEET_GRANT_SKILL", description: "Grant or revoke a skill on a managed agent" },
+    { action: "FLEET_FEEDBACK", description: "Report feedback about a managed agent (good/bad, learned skill)" }
   ];
 }
 
