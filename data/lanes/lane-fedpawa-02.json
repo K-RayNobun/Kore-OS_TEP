@@ -1,0 +1,9 @@
+{
+  "id": "lane-fedpawa-02",
+  "nom": "Lane FEDPAWA_02",
+  "couleur": "#3b82f6",
+  "description": "Lane dédiée à FEDPAWA_02",
+  "workers": [],
+  "instructions": [],
+  "statut": "active"
+}

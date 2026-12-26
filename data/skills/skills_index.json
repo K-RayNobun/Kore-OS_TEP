@@ -1,0 +1,53 @@
+{
+  "skills": [
+    {
+      "id": "agent-initiation",
+      "nom": "Initialisation d'agent",
+      "description": "Initialise un agent autonome, déclare son rôle, modèle, lane et trace_id",
+      "actif": true,
+      "couleur_bordure": "#6b7280",
+      "derniere_utilisation": null
+    },
+    {
+      "id": "cron-supervisor",
+      "nom": "Superviseur cron",
+      "description": "Surveillance système et rotation workers toutes les 10 minutes",
+      "actif": true,
+      "couleur_bordure": "#3b82f6",
+      "derniere_utilisation": null
+    },
+    {
+      "id": "spec-architect",
+      "nom": "Architecte de spécifications",
+      "description": "Rédige des plans d'implémentation par phases avec zones indépendantes",
+      "actif": true,
+      "couleur_bordure": "#8b5cf6",
+      "derniere_utilisation": null
+    },
+    {
+      "id": "vps-orchestrator",
+      "nom": "Orchestrateur VPS",
+      "description": "Délégation et supervision de travailleurs sur VPS",
+      "actif": true,
+      "couleur_bordure": "#ef4444",
+      "derniere_utilisation": null
+    },
+    {
+      "id": "hermes-agent",
+      "nom": "Configuration Hermes",
+      "description": "Configuration, theming, extension et orchestration de Hermes Agent",
+      "actif": true,
+      "couleur_bordure": "#10b981",
+      "derniere_utilisation": null
+    },
+    {
+      "id": "kore-os",
+      "nom": "Kore-OS",
+      "description": "Projet Kore-OS (TEP, WPA, upgrade)",
+      "actif": true,
+      "couleur_bordure": "#06b6d4",
+      "derniere_utilisation": null
+    }
+  ],
+  "timestamp": "2026-11-02T10:00:00Z"
+}

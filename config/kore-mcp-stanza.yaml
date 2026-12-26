@@ -1,0 +1,58 @@
+# STANZA MCP KORE — bloc `mcp_servers` prêt à insérer dans ~/.hermes/config.yaml
+# Source : serveur `kore-os-TEP` (/root/Kore-OS_TEP/src/index.ts, StdioServerTransport).
+# Format Hermes (doc native-mcp.md) : mcp_servers.<name> = { command, args, env, timeout, connect_timeout }
+# Les outils apparaissent dans Hermes sous la forme : mcp_kore_<tool_name>
+#   ex. start_mission -> mcp_kore_start_mission, search_workspace -> mcp_kore_search_workspace
+#
+# PRÉREQUIS : le paquet npm `tsx` doit être résolvable (node_modules de /root/Kore-OS_TEP)
+# et `mcp` (pip) installé côté Hermes, sinon le support MCP est silencieusement désactivé.
+
+mcp_servers:
+  kore:
+    command: "npx"
+    args: ["tsx", "/root/Kore-OS_TEP/src/index.ts"]
+    timeout: 300            # missions longues : >120s par défaut
+    connect_timeout: 60
+    env:
+      # ---- Chemins (défauts historiques /home/elo/* inexistants sur cette VPS : OBLIGATOIRES à redéfinir)
+      KORE_DB_PATH: "/root/hermes-kore-fusion/data/tasks.db"
+      KORE_DATA_ROOT: "/root/hermes-kore-fusion/data"
+      KORE_WORKSPACE_ROOT: "/root/hermes-kore-fusion/workspace"
+      KORE_REPORTS_DIR: "/root/hermes-kore-fusion/data/reports"
+      KORE_BROWSER_CONTEXT_DIR: "/root/hermes-kore-fusion/data/browser-context"
+      KORE_VAULT_DIR: "/root/hermes-kore-fusion/data/kore-vault"
+      KORE_STATE_REPO: "/root/hermes-kore-fusion/data/elo-state"
+      # ---- Clé du coffre AES-256-GCM (WP4) : générer via `openssl rand -hex 32`
+      # NE JAMAIS committer la valeur réelle ; l'opérateur la renseigne avant insertion.
+      KORE_VAULT_MASTER_KEY: "<A_RENSEIGNER openssl rand -hex 32>"
+      # ---- Optionnels
+      # KORE_API_POOL_PATH: "config/api_pool.json"   # relatif à cwd = /root/Kore-OS_TEP
+      # KORE_SNAPSHOT_INTERVAL_H: "4"
+      # KORE_IPC_PATH: "/root/hermes-kore-fusion/data/kore-os.sock"
+      NODE_ENV: "production"
+
+# ============================================================
+# VARIABLES D'ENVIRONNEMENT KORE (référentiel, depuis .env.example)
+# ============================================================
+# OBLIGATOIRES sur cette VPS (les défauts pointent vers /home/elo/* qui n'existe pas ici) :
+#   KORE_DB_PATH            SQLite — défaut /home/elo/data/tasks.db
+#   KORE_DATA_ROOT          racine données (allow-list security guard, vapid-keys,
+#                           push-subscriptions, expériences WP5) — défaut /home/elo/data
+#   KORE_WORKSPACE_ROOT    racine workspace (git automation, sandbox, search roots,
+#                           optimize_marketing_assets out) — défaut /home/elo/workspace
+#   KORE_VAULT_MASTER_KEY   clé maître du coffre AES-256-GCM (64 hex). Requise pour
+#                           vault_put/vault_get et le déchiffrement du pool LLM chiffré.
+#                           PERTE = pool irrécupérable. Générer : openssl rand -hex 32.
+#
+# FORTENEMENT RECOMMANDÉS :
+#   KORE_REPORTS_DIR        sinon rapports dans cwd()/reports/missions
+#   KORE_BROWSER_CONTEXT_DIR  sinon profils Playwright dans /home/elo/.local/... (cassé)
+#   KORE_VAULT_DIR          sinon budget/push-subscriptions dans /home/elo/data/kore-vault (cassé)
+#   KORE_STATE_REPO         sinon git_state_checkpoint vise /etc/elo-state (WP1)
+#
+# OPTIONNELS :
+#   KORE_API_POOL_PATH      pool de clés LLM (config/api_pool.json ; chiffré si header {"v":1,...})
+#   KORE_SNAPSHOT_INTERVAL_H  snapshots périodiques (0 = off)
+#   KORE_IPC_PATH / KORE_IPC_SOCKET_PATH  socket IPC interne
+#   KORE_VAPID_SUBJECT      mailto: pour Web Push (WP6)
+#   EXTERNAL_SERVICE_API_KEY / ALLOWED_BUDGET_USD  — hérités de la config historique

@@ -1,0 +1,10 @@
+{
+  "session_id": "sess-001",
+  "lane_id": "lane-winter",
+  "created_at": "2026-11-02T10:18:49.871714Z",
+  "last_accessed": "2026-11-02T10:18:49.871770Z",
+  "variables": {},
+  "worker_assignments": [],
+  "instruction_history": [],
+  "isolated": true
+}

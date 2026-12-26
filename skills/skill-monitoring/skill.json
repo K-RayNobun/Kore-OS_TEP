@@ -1,0 +1,8 @@
+{
+  "id": "skill-monitoring",
+  "nom": "Monitoring",
+  "type": "monitoring",
+  "couleur": "#f59e0b",
+  "role_assigne": "superviseur",
+  "description": "Surveille la santé du système et des services"
+}

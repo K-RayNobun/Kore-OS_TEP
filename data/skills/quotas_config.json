@@ -1,0 +1,33 @@
+{
+  "providers": [
+    {
+      "id": "nvidia",
+      "nom": "NVIDIA NIM",
+      "couleur": "#76b900",
+      "modele_principal": "z-ai/glm-5.3-flash",
+      "modele_aux": "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "limite_min": 5,
+      "limite_jour": 500,
+      "statut": "actif"
+    },
+    {
+      "id": "gemini",
+      "nom": "Google Gemini",
+      "couleur": "#4285f4",
+      "modele_principal": "gemini-3.5-flash",
+      "limite_min": 5,
+      "limite_jour": 200,
+      "statut": "quota_epuise"
+    },
+    {
+      "id": "deepseek",
+      "nom": "DeepSeek",
+      "couleur": "#ff6b35",
+      "modele_principal": "deepseek-v4.1-flash",
+      "limite_min": 10,
+      "limite_jour": 1000,
+      "statut": "actif"
+    }
+  ],
+  "timestamp": "2026-11-02T10:00:00Z"
+}

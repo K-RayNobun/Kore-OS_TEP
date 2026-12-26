@@ -1,0 +1,8 @@
+{
+  "id": "skill-cron",
+  "nom": "Cron Job Supervisor",
+  "type": "cron_job",
+  "couleur": "#3b82f6",
+  "role_assigne": "cron_jobber",
+  "description": "Supervise les tâches planifiées toutes les 10 minutes"
+}

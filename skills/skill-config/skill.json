@@ -1,0 +1,8 @@
+{
+  "id": "skill-config",
+  "nom": "Configuration",
+  "type": "config",
+  "couleur": "#ef4444",
+  "role_assigne": "admin",
+  "description": "Gère la configuration système et des skills"
+}

@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kore-os.local/schemas/alert-schema.json",
+  "title": "Alerte unifiée Kore × Hermes",
+  "description": "Schéma commun d'alerte émis à l'identique par le push VAPID Kore (src/utils/push_notifier.ts) et le bot Telegram Hermes (gateway/run.py, tools/process_registry_notifications.py). Une alerte = un événement digne d'interrompre l'opérateur : délégation terminée/échouée, mission suspendue, échec critique, intervention requise.",
+  "type": "object",
+  "required": ["type", "severity", "source", "message", "timestamp"],
+  "additionalProperties": false,
+  "properties": {
+    "type": {
+      "type": "string",
+      "enum": ["mission_suspended", "mission_failed", "delegation_complete", "delegation_failed", "task_failure_notice", "intervention_required", "system_warning"],
+      "description": "Nature de l'alerte. Correspondances — Kore push: notifySuspended→mission_suspended, notifyMissionFailed→mission_failed. Hermes Telegram: [ASYNC DELEGATION COMPLETE]→delegation_complete, [ASYNC DELEGATION TASK FAILED]→task_failure_notice, batch en échec→delegation_failed, [IMPORTANT: Background process …exit≠0]→delegation_failed, ⚠️ session storage / watch_overflow→system_warning, intervention captcha→intervention_required."
+    },
+    "severity": {
+      "type": "string",
+      "enum": ["info", "warning", "critical"],
+      "description": "info: succès/délégation terminée (✅, ✓). warning: tronqué, suspension arbitrage humain (⚠, mission SUSPENDED). critical: échec de mission/délégation (❌, ✗), exit≠0. Mapping push: severity critical→Urgency: high / TTL 900s ; info→Urgency: normal."
+    },
+    "mission_id": {
+      "type": ["string", "null"],
+      "description": "Identifiant de la mission concernée. Côté Kore: missionId (mission-<ts>). Côté Hermes: delegation_id de l'événement async_delegation (ou session_id de l'événement completion si pas de délégation). Null si l'alerte n'est rattachée à aucune mission (ex. system_warning global)."
+    },
+    "source": {
+      "type": "string",
+      "enum": ["kore", "hermes"],
+      "description": "Émetteur. kore: agent_loop Kore via PushNotifier (Web Push VAPID). hermes: gateway Hermes via send_message/Telegram (adaptateur plateforme). Permet à la PWA de badger l'origine dans le Control Center."
+    },
+    "message": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Texte humain auto-suffisant, déjà formaté pour affichage. Côté Telegram c'est le bloc rendu existant (ex. '✅ Background task finished — `cmd` (18m)'); côté push c'est le body de la notification. Contrainte: ≤500 caractères recommandé (limite raisonnable pour une notification ; le bloc Telegram complet va dans data.details)."
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "ISO 8601 UTC (RFC 3339), ex. '2026-10-25T14:03:22Z'. Côté Kore: date du push (Date.toISOString()). Côté Hermes: completed_at de l'événement converti (time.strftime en UTC) — pas le dispatched_at."
+    },
+    "event_id": {
+      "type": "string",
+      "description": "Id unique de déduplication. Kore: eventId existant ('suspended:<mission>:<reason>', 'mission-failed:<id>'). Hermes: 'deleg:<delegation_id>' / 'deleg:<delegation_id>:task:<idx>'. Le consommateur (PWA, Control Center) DOIT dropper les doublons."
+    },
+    "details": {
+      "type": ["object", "null"],
+      "description": "Contexte machine-lisible optionnel, jamais affiché tel quel: {command, exit_code, output_tail (≤600 chars, cf. trim subagent), goal, duration_seconds, role, model, live_transcript, reason}. Koré: libre. Hermes: sous-ensemble des champs de l'evt completion_queue (session_id, command, exit_code, output, goal, status, summary, error, dispatched_at, completed_at)."
+    },
+    "actions": {
+      "type": ["array", "null"],
+      "description": "Actions suggérées pour clic de notification: [{label, url|api}] — ex. {label:'Voir mission', url:'/pwa/#missions'} ou {label:'Rejouer', api:'POST /api/v1/jobs/resume'}. Null par défaut."
+    }
+  },
+  "examples": [
+    {
+      "type": "mission_suspended",
+      "severity": "warning",
+      "mission_id": "mission-1783723407821",
+      "source": "kore",
+      "message": "Mission mission-1783723407821 suspendue (max_iterations_reached) — arbitrage humain requis.",
+      "timestamp": "2026-10-25T14:03:22Z",
+      "event_id": "suspended:mission-1783723407821:max_iterations_reached"
+    },
+    {
+      "type": "delegation_complete",
+      "severity": "info",
+      "mission_id": "deleg-8f3a2",
+      "source": "hermes",
+      "message": "✅ Background task finished — `run_tests.sh` (2m 14s)",
+      "timestamp": "2026-10-25T13:41:07Z",
+      "event_id": "deleg:deleg-8f3a2",
+      "details": { "command": "run_tests.sh", "exit_code": 0, "duration_seconds": 134, "role": "leaf", "model": "z-ai/glm-5.3" }
+    },
+    {
+      "type": "task_failure_notice",
+      "severity": "critical",
+      "mission_id": "deleg-8f3a2",
+      "source": "hermes",
+      "message": "❌ Subagent task 2/4 failed — exit 1. Re-dispatch ou investigation immédiate recommandée.",
+      "timestamp": "2026-10-25T13:52:10Z",
+      "event_id": "deleg:deleg-8f3a2:task:2",
+      "details": { "task_index": 1, "error": "HTTP 400: model not found", "duration_seconds": 47 }
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "roles": [
+    {
+      "id": "admin",
+      "nom": "Administrateur",
+      "description": "Supervision globale, décisions finales",
+      "couleur": "#ef4444",
+      "permissions": ["toutes"]
+    },
+    {
+      "id": "superviseur",
+      "nom": "Superviseur / Manager",
+      "description": "Coordination des workers, suivi de progression",
+      "couleur": "#f59e0b",
+      "permissions": ["coordination", "suivi", "validation"]
+    },
+    {
+      "id": "worker",
+      "nom": "Worker / Implémenteur",
+      "description": "Exécution des changements, écriture de code",
+      "couleur": "#10b981",
+      "permissions": ["ecriture", "modification", "build"]
+    },
+    {
+      "id": "cron_jobber",
+      "nom": "Cron Jobber",
+      "description": "Tâches récurrentes, surveillance planifiée",
+      "couleur": "#3b82f6",
+      "permissions": ["automation", "surveillance", "rapport"]
+    },
+    {
+      "id": "renseigneur",
+      "nom": "Renseigneur",
+      "description": "Collecte d'informations, recherche, veille",
+      "couleur": "#8b5cf6",
+      "permissions": ["recherche", "veille", "rapport_information"]
+    }
+  ],
+  "timestamp": "2026-11-02T10:00:00Z"
+}

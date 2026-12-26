@@ -1,0 +1,8 @@
+{
+  "id": "skill-instruction",
+  "nom": "Instruction",
+  "type": "instruction",
+  "couleur": "#06b6d4",
+  "role_assigne": "worker",
+  "description": "Traite les instructions utilisateur et les missions"
+}

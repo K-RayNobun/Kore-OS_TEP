@@ -1,0 +1,25 @@
+{
+  "providers": [
+    {
+      "id": "nvidia",
+      "nom": "NVIDIA NIM",
+      "couleur": "#76b900",
+      "limite_min": 60,
+      "limite_jour": 50000,
+      "modeles": [
+        "gpt-oss-120b",
+        "nemotron-3.5-super-vl-120b-a12b"
+      ]
+    },
+    {
+      "id": "deepseek",
+      "nom": "DeepSeek",
+      "couleur": "#ff6b35",
+      "limite_min": 100,
+      "limite_jour": 100000,
+      "modeles": [
+        "deepseek-v4.1-flash"
+      ]
+    }
+  ]
+}

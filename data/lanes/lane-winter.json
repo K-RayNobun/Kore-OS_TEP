@@ -1,0 +1,9 @@
+{
+  "id": "lane-winter",
+  "nom": "Lane WINTER",
+  "couleur": "#ef4444",
+  "description": "Travaux d'hiver — traçabilité maximale et logger",
+  "workers": [],
+  "instructions": [],
+  "statut": "active"
+}

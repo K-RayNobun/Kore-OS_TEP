@@ -1,0 +1,34 @@
+{
+  "roles": [
+    {
+      "id": "admin",
+      "nom": "Administrateur",
+      "couleur": "#ef4444",
+      "responsabilites": "Accès complet, gestion configuration, création/suppression sessions et lanes"
+    },
+    {
+      "id": "superviseur",
+      "nom": "Superviseur/Manager",
+      "couleur": "#f59e0b",
+      "responsabilites": "Supervision des workers, validation des missions, gestion des lanes"
+    },
+    {
+      "id": "worker",
+      "nom": "Worker/Implémenteur",
+      "couleur": "#10b981",
+      "responsabilites": "Implémente les changements, exécute les tâches concrètes, rapporte les erreurs"
+    },
+    {
+      "id": "cron_jobber",
+      "nom": "Cron Jobber",
+      "couleur": "#3b82f6",
+      "responsabilites": "Gère les tâches planifiées et récurrentes, surveillance automatique"
+    },
+    {
+      "id": "renseigneur",
+      "nom": "Renseigneur",
+      "couleur": "#8b5cf6",
+      "responsabilites": "Fournit des informations, recherches, synthèses, documentation"
+    }
+  ]
+}

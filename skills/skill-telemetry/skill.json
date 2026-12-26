@@ -1,0 +1,8 @@
+{
+  "id": "skill-telemetry",
+  "nom": "Telemetry",
+  "type": "telemetry",
+  "couleur": "#8b5cf6",
+  "role_assigne": "renseigneur",
+  "description": "Collecte et diffuse les métriques système"
+}

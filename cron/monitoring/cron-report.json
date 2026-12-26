@@ -1,0 +1,85 @@
+{
+  "timestamp": "2026-12-26T00:40:02.494661Z",
+  "group": "Z1,Z2,Z3",
+  "zones": {
+    "Z1": {
+      "workers": {
+        "z1-frontend-builder": {
+          "status": "non_démarré",
+          "progress_pct": 0,
+          "detail": "Non démarré",
+          "bridge_entries_10min": 0,
+          "worker_type": "frontend"
+        },
+        "z1-ui-component-dev": {
+          "status": "terminé",
+          "progress_pct": 100,
+          "detail": "z1-ui-component-dev terminé — 100%",
+          "bridge_entries_10min": 0,
+          "worker_type": "ui"
+        },
+        "z1-session-lane-ui": {
+          "status": "terminé",
+          "progress_pct": 100,
+          "detail": "z1-session-lane-ui terminé — 100%",
+          "bridge_entries_10min": 0,
+          "worker_type": "session"
+        }
+      },
+      "zone_progress": 100.0
+    },
+    "Z2": {
+      "workers": {
+        "z2-api-session-dev": {
+          "status": "terminé",
+          "progress_pct": 100,
+          "detail": "z2-api-session-dev terminé — 100%",
+          "bridge_entries_10min": 0,
+          "worker_type": "api"
+        },
+        "z2-api-worker-dev": {
+          "status": "terminé",
+          "progress_pct": 100,
+          "detail": "z2-api-worker-dev terminé — 100%",
+          "bridge_entries_10min": 0,
+          "worker_type": "api"
+        },
+        "z2-api-quota-dev": {
+          "status": "terminé",
+          "progress_pct": 100,
+          "detail": "z2-api-quota-dev terminé — 100%",
+          "bridge_entries_10min": 0,
+          "worker_type": "api"
+        }
+      },
+      "zone_progress": 100.0
+    },
+    "Z3": {
+      "workers": {
+        "z3-vps-monitor": {
+          "status": "terminé",
+          "progress_pct": 100,
+          "detail": "z3-vps-monitor terminé — 100%",
+          "bridge_entries_10min": 0,
+          "worker_type": "vps"
+        },
+        "z3-quota-tracker": {
+          "status": "terminé",
+          "progress_pct": 100,
+          "detail": "z3-quota-tracker terminé — 100%",
+          "bridge_entries_10min": 0,
+          "worker_type": "quota"
+        },
+        "z3-background-tasks": {
+          "status": "terminé",
+          "progress_pct": 100,
+          "detail": "z3-background-tasks terminé — 100%",
+          "bridge_entries_10min": 0,
+          "worker_type": "background"
+        }
+      },
+      "zone_progress": 100.0
+    }
+  },
+  "global_progress": 100.0
+}

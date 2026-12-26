@@ -1,0 +1,8 @@
+{
+  "id": "skill-deploiement",
+  "nom": "Déploiement",
+  "type": "deploiement",
+  "couleur": "#10b981",
+  "role_assigne": "worker",
+  "description": "Déploie des applications et services sur le VPS"
+}
