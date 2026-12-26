@@ -3,7 +3,8 @@ import * as path from "node:path";
 import * as fs from "node:fs";
 import { createHash } from "node:crypto";
 
-const dbPath = process.env.KORE_DB_PATH || "/home/elo/data/tasks.db";
+// Outside Docker the database lives in <cwd>/data; /home/elo/data is the container mount.
+const dbPath = process.env.KORE_DB_PATH || path.join(process.cwd(), "data", "tasks.db");
 const dbDir = path.dirname(dbPath);
 try {
     fs.mkdirSync(dbDir, { recursive: true });
@@ -13,6 +14,8 @@ const db = new Database(dbPath);
 db.exec("PRAGMA journal_mode = WAL;");
 db.exec("PRAGMA synchronous = NORMAL;");
 db.exec("PRAGMA foreign_keys = ON;");
+// The gateway and the engine are two processes writing the same file.
+db.exec("PRAGMA busy_timeout = 5000;");
 
 export function ensureSchema(): void {
   db.exec(`
@@ -242,6 +245,29 @@ export function ensureSchema(): void {
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       expires_at DATETIME
     )
+  `);
+
+  // ── Incremental migrations (idempotent) ─────────────────────────────────
+  const hasColumn = (table: string, column: string): boolean => {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+    return columns.some((c) => c.name === column);
+  };
+  const addColumn = (table: string, column: string, definition: string): void => {
+    if (!hasColumn(table, column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  };
+
+  // A schedule must know what to run: the prompt was previously dropped on insert.
+  addColumn("task_schedules", "prompt", "TEXT");
+  addColumn("task_schedules", "max_concurrent_runs", "INTEGER DEFAULT 1");
+
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_decisions_mission ON decisions(mission_id);
+    CREATE INDEX IF NOT EXISTS idx_execution_logs_task ON execution_logs(task_id);
+    CREATE INDEX IF NOT EXISTS idx_execution_logs_mission ON execution_logs(mission_id);
+    CREATE INDEX IF NOT EXISTS idx_checkpoints_mission ON mission_checkpoints(mission_id);
+    CREATE INDEX IF NOT EXISTS idx_interruptions_mission ON interruption_logs(mission_id);
+    CREATE INDEX IF NOT EXISTS idx_artifacts_mission ON mission_artifacts(mission_id);
+    CREATE INDEX IF NOT EXISTS idx_queue_status ON mission_queue(status, priority);
   `);
 }
 
@@ -476,17 +502,28 @@ export function getMissionQueueEntry(missionId: string): any | undefined {
   return db.prepare("SELECT * FROM mission_queue WHERE mission_id = ?").get(missionId);
 }
 
-export function updateMissionQueueStatus(missionId: string, status: string, extra?: { preemptedBy?: string; startedAt?: string; completedAt?: string; budgetConsumed?: number }): void {
+export function updateMissionQueueStatus(missionId: string, status: string, extra?: { preemptedBy?: string | null; startedAt?: string; completedAt?: string; budgetConsumed?: number }): void {
   const existing = getMissionQueueEntry(missionId);
   if (!existing) return;
   const sets: string[] = ["status = ?"];
   const vals: unknown[] = [status];
-  if (extra?.preemptedBy) { sets.push("preempted_by = ?"); vals.push(extra.preemptedBy); }
+  if (extra?.preemptedBy !== undefined) { sets.push("preempted_by = ?"); vals.push(extra.preemptedBy); }
   if (extra?.startedAt) { sets.push("started_at = ?"); vals.push(extra.startedAt); }
   if (extra?.completedAt) { sets.push("completed_at = ?"); vals.push(extra.completedAt); }
   if (extra?.budgetConsumed !== undefined) { sets.push("budget_consumed_tokens = ?"); vals.push(extra.budgetConsumed); }
   vals.push(missionId);
   db.prepare(`UPDATE mission_queue SET ${sets.join(", ")} WHERE mission_id = ?`).run(...vals);
+}
+
+const TERMINAL_QUEUE_STATUSES = new Set(["COMPLETED", "FAILED", "CANCELLED"]);
+
+/** Only a non-terminal status may be replaced: a finished mission is never rewritten. */
+export function updateMissionQueueStatusIfActive(missionId: string, status: string, extra?: Parameters<typeof updateMissionQueueStatus>[2]): boolean {
+  const existing = getMissionQueueEntry(missionId);
+  if (!existing) return false;
+  if (TERMINAL_QUEUE_STATUSES.has(String(existing.status))) return false;
+  updateMissionQueueStatus(missionId, status, extra);
+  return true;
 }
 
 export function getNextQueuedMission(): any | undefined {
@@ -496,7 +533,7 @@ export function getNextQueuedMission(): any | undefined {
 }
 
 export function getRunningMissions(): any[] {
-  return db.prepare("SELECT * FROM mission_queue WHERE status = 'RUNNING' ORDER BY priority ASC, started_at ASC").all();
+  return db.prepare("SELECT * FROM mission_queue WHERE status = 'RUNNING' ORDER BY priority DESC, started_at ASC").all();
 }
 
 export function getPausedMissions(): any[] {
@@ -505,6 +542,7 @@ export function getPausedMissions(): any[] {
 
 export function createTaskSchedule(params: {
   name: string;
+  prompt?: string;
   cronExpr?: string;
   intervalMinutes?: number;
   nextTriggerAt: string;
@@ -512,19 +550,23 @@ export function createTaskSchedule(params: {
   budgetAllocatedTokens?: number;
   missionId?: string;
   attributes?: string | undefined;
+  maxConcurrentRuns?: number;
 }): number {
   const stmt = db.prepare(
-    `INSERT INTO task_schedules (name, cron_expr, interval_minutes, next_trigger_at, priority_override, budget_allocated_tokens, mission_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO task_schedules (name, prompt, cron_expr, interval_minutes, next_trigger_at, priority_override, budget_allocated_tokens, mission_id, attributes, max_concurrent_runs)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
   const result = stmt.run(
     params.name,
+    params.prompt ?? null,
     params.cronExpr ?? null,
     params.intervalMinutes ?? null,
     params.nextTriggerAt,
     params.priorityOverride ?? null,
     params.budgetAllocatedTokens ?? 10000,
-    params.missionId ?? null
+    params.missionId ?? null,
+    params.attributes ?? null,
+    params.maxConcurrentRuns ?? 1
   );
   return Number(result.lastInsertRowid);
 }
@@ -533,15 +575,41 @@ export function getEnabledTaskSchedules(): any[] {
   return db.prepare("SELECT * FROM task_schedules WHERE enabled = 1 AND next_trigger_at <= datetime('now') ORDER BY next_trigger_at ASC").all();
 }
 
-export function updateTaskSchedule(id: number, updates: { nextTriggerAt?: string; lastStatus?: string; lastRunAt?: string; enabled?: number }): void {
+export function getTaskScheduleById(id: number): any | undefined {
+  return db.prepare("SELECT * FROM task_schedules WHERE id = ?").get(id);
+}
+
+const SCHEDULE_UPDATE_COLUMNS: Record<string, string> = {
+  name: "name",
+  prompt: "prompt",
+  cronExpr: "cron_expr",
+  intervalMinutes: "interval_minutes",
+  nextTriggerAt: "next_trigger_at",
+  lastStatus: "last_status",
+  lastRunAt: "last_run_at",
+  enabled: "enabled",
+  priorityOverride: "priority_override",
+  budgetAllocatedTokens: "budget_allocated_tokens",
+  maxConcurrentRuns: "max_concurrent_runs",
+  attributes: "attributes"
+};
+
+export function updateTaskSchedule(
+  id: number,
+  updates: Partial<Record<keyof typeof SCHEDULE_UPDATE_COLUMNS, string | number | null>>
+): boolean {
   const sets: string[] = [];
   const vals: unknown[] = [];
-  if (updates.nextTriggerAt !== undefined) { sets.push("next_trigger_at = ?"); vals.push(updates.nextTriggerAt); }
-  if (updates.lastStatus !== undefined) { sets.push("last_status = ?"); vals.push(updates.lastStatus); }
-  if (updates.lastRunAt !== undefined) { sets.push("last_run_at = ?"); vals.push(updates.lastRunAt); }
-  if (updates.enabled !== undefined) { sets.push("enabled = ?"); vals.push(updates.enabled); }
+  for (const [key, column] of Object.entries(SCHEDULE_UPDATE_COLUMNS) as [keyof typeof SCHEDULE_UPDATE_COLUMNS, string][]) {
+    const value = updates[key];
+    if (value === undefined) continue;
+    sets.push(`${column} = ?`);
+    vals.push(value);
+  }
+  if (sets.length === 0) return false;
   vals.push(id);
-  db.prepare(`UPDATE task_schedules SET ${sets.join(", ")} WHERE id = ?`).run(...vals);
+  const result = db.prepare(`UPDATE task_schedules SET ${sets.join(", ")} WHERE id = ?`).run(...vals);
+  return Number(result.changes) > 0;
 }
 
 export function deleteTaskSchedule(id: number): void {
@@ -598,16 +666,32 @@ export function updateInterruptionLogCleanup(id: number, status: string): void {
 
 export function archiveOldExecutionLogs(cutoffDays: number = 30): number {
   const cutoff = new Date(Date.now() - cutoffDays * 24 * 60 * 60 * 1000).toISOString();
-  const rows = db.prepare("SELECT * FROM execution_logs WHERE created_at < ?").all(cutoff) as any[];
-  const stmt = db.prepare(
+  const select = db.prepare("SELECT * FROM execution_logs WHERE created_at < ?");
+  const insert = db.prepare(
     `INSERT INTO execution_logs_archive (mission_id, task_id, phase, status, input_json, output_json, error_message, execution_time_ms, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
-  for (const row of rows) {
-    stmt.run(row.mission_id, row.task_id, row.phase, row.status, row.input_json, row.output_json, row.error_message, row.execution_time_ms, row.created_at);
-  }
-  const deleteResult = db.prepare("DELETE FROM execution_logs WHERE created_at < ?").run(cutoff);
-  return Number(deleteResult.changes);
+  const remove = db.prepare("DELETE FROM execution_logs WHERE created_at < ?");
+  // Copy and delete atomically: a crash must never lose or duplicate a log line.
+  return db.transaction(() => {
+    const rows = select.all(cutoff) as any[];
+    for (const row of rows) {
+      insert.run(row.mission_id, row.task_id, row.phase, row.status, row.input_json, row.output_json, row.error_message, row.execution_time_ms, row.created_at);
+    }
+    return Number(remove.run(cutoff).changes);
+  })();
+}
+
+export function getRecentDecisions(limit: number): any[] {
+  return db.prepare("SELECT * FROM decisions ORDER BY id DESC LIMIT ?").all(limit);
+}
+
+export function getRecentInterruptions(limit: number): any[] {
+  return db.prepare("SELECT * FROM interruption_logs ORDER BY id DESC LIMIT ?").all(limit);
+}
+
+export function getRecentArtifacts(limit: number): any[] {
+  return db.prepare("SELECT * FROM mission_artifacts ORDER BY created_at DESC, rowid DESC LIMIT ?").all(limit);
 }
 
 export function getInterruptionsByMission(missionId: string): any[] {
@@ -650,6 +734,8 @@ export function lookupImplicationHash(hash: string): { result_json: string; expi
 }
 
 export function gcExpiredImplicationHashes(): number {
-  const result = db.prepare("DELETE FROM implication_hashes WHERE expires_at < datetime('now')").run();
+  // expires_at is stored as an ISO-8601 string: compare with the same format,
+  // not with SQLite's "YYYY-MM-DD HH:MM:SS" datetime().
+  const result = db.prepare("DELETE FROM implication_hashes WHERE expires_at < ?").run(new Date().toISOString());
   return Number(result.changes);
 }
