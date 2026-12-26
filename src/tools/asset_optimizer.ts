@@ -32,7 +32,7 @@ export function registerAssetOptimizerTool(server: McpServer) {
     {
       inputPath: z.string().describe("Absolute path to the raw asset (e.g., '/home/elo/workspace/kars-enterprise/raw_hilux.mp4')"),
       platform: z.enum(["instagram_reels", "facebook_feed", "linkedin_document", "standard_image"]).describe("The target format profile"),
-      outputDirectory: z.string().default("/home/elo/workspace/optimized_out").describe("Where to save the compressed file")
+      outputDirectory: z.string().default(path.join(ALLOWED_ROOTS.WORKSPACE, "optimized_out")).describe("Where to save the compressed file")
     },
     async ({ inputPath, platform, outputDirectory }) => {
       try {

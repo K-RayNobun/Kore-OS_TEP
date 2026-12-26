@@ -5,7 +5,7 @@ import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as fs from "node:fs";
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes as cryptoRandomBytes, timingSafeEqual } from "node:crypto";
 
 import { IPC_SOCKET_PATH } from "./utils/ipc_pipe.js";
 import * as db from "./utils/database_helper.js";
@@ -46,7 +46,33 @@ function tokenMatches(candidate: unknown): boolean {
 
 /** Query strings may carry the token for WebSocket routes only: strip it from logs. */
 function redactUrl(url: string): string {
-  return url.replace(/([?&]token=)[^&]*/gi, "$1[REDACTED]");
+  return url.replace(/([?&]token=)[^&]*/gi, "$1[REDACTED]")
+    .replace(/([?&]ws_ticket=)[^&]*/gi, "$1[REDACTED]");
+}
+
+// ── One-time WebSocket tickets ────────────────────────────────────────────────
+// A browser cannot set headers on a WebSocket handshake, so the token used to
+// travel in the query string, where proxies and history keep it. Instead, the
+// PWA exchanges its header-authenticated token for a short-lived single-use
+// ticket and connects with that. Tickets live 60 s and die on first use.
+const WS_TICKET_TTL_MS = 60_000;
+const wsTickets = new Map<string, number>(); // ticket -> expiry (ms)
+
+function issueWsTicket(): string {
+  const ticket = cryptoRandomBytes(24).toString("base64url");
+  const now = Date.now();
+  // Opportunistic sweep: drop expired tickets so the map cannot grow unbounded.
+  for (const [t, exp] of wsTickets) if (exp <= now) wsTickets.delete(t);
+  wsTickets.set(ticket, now + WS_TICKET_TTL_MS);
+  return ticket;
+}
+
+function consumeWsTicket(candidate: unknown): boolean {
+  if (typeof candidate !== "string" || candidate.length === 0 || candidate.length > 128) return false;
+  const expiry = wsTickets.get(candidate);
+  if (expiry === undefined) return false;
+  wsTickets.delete(candidate); // single use, even when expired
+  return expiry > Date.now();
 }
 
 function isWebSocketRoute(url: string): boolean {
@@ -176,8 +202,10 @@ fastify.addHook("onRequest", async (request, reply) => {
   if (PUBLIC_PATHS.has(pathname)) return;
 
   const headerToken = (request.headers as any)["x-kore-core-token"];
-  const queryToken = isWebSocketRoute(reqUrl) ? (request.query as any)?.token : undefined;
-  if (!tokenMatches(headerToken) && !tokenMatches(queryToken)) {
+  // WebSocket routes accept a one-time short-lived ticket, never the token
+  // itself in the query string (proxies and browser history keep query strings).
+  const queryTicket = isWebSocketRoute(reqUrl) ? (request.query as any)?.ws_ticket : undefined;
+  if (!tokenMatches(headerToken) && !consumeWsTicket(queryTicket)) {
     reply.status(401).send({ error: "Unauthorized" });
     return reply;
   }
@@ -431,6 +459,13 @@ fastify.post("/api/v1/wallet/vault", async (request, reply) => {
 for (const method of ["get", "post"] as const) {
   fastify[method]("/api/v1/auth/verify", async () => ({ status: "ok" }));
 }
+
+// One-time, 60-second ticket the PWA exchanges for its header-authenticated
+// token, then uses to open the WebSocket streams without leaking the token.
+fastify.post("/api/v1/auth/ws-ticket", async () => {
+  const ticket = issueWsTicket();
+  return { status: "ok", ticket, expires_in_ms: WS_TICKET_TTL_MS };
+});
 
 fastify.post("/api/v1/missions/start", async (request, reply) => {
   const body = (request.body as any) || {};

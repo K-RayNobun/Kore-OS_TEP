@@ -6,10 +6,16 @@ function envPath(name: string, fallback: string): string {
   return path.resolve(process.env[name]?.trim() || fallback);
 }
 
+/**
+ * Installation-relative defaults: the tree works on any machine out of the box.
+ * Everything lives under <repo>/runtime/, overridable per environment variable.
+ */
+const RUNTIME_ROOT = path.resolve(process.env.KORE_RUNTIME_ROOT?.trim() || path.join(process.cwd(), "runtime"));
+
 export const ALLOWED_ROOTS = {
-  WORKSPACE: envPath("KORE_WORKSPACE_ROOT", "/home/elo/workspace"),
-  DATA: envPath("KORE_DATA_ROOT", "/home/elo/data"),
-  CONTEXT: envPath("KORE_CONTEXT_ROOT", "/home/elo/.local/share/browser-context")
+  WORKSPACE: envPath("KORE_WORKSPACE_ROOT", path.join(RUNTIME_ROOT, "workspace")),
+  DATA: envPath("KORE_DATA_ROOT", path.join(RUNTIME_ROOT, "data")),
+  CONTEXT: envPath("KORE_CONTEXT_ROOT", path.join(RUNTIME_ROOT, "browser-context"))
 };
 
 /**

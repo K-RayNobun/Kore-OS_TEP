@@ -1,4 +1,6 @@
 import { z } from "zod";
+import path from "node:path";
+import { ALLOWED_ROOTS } from "./security_guard.js";
 import { TelemetryTool } from "../tools/telemetry.js";
 import { SecureSandbox } from "../tools/sandbox.js";
 import { PatchTool } from "../tools/patch.js";
@@ -75,7 +77,7 @@ const assetSchema = z.object({
   action: z.literal("OPTIMIZE_MARKETING_ASSETS"),
   inputPath: z.string(),
   platform: z.enum(["instagram_reels", "facebook_feed", "linkedin_document", "standard_image"]),
-  outputDirectory: z.string().default("/home/elo/workspace/optimized_out")
+  outputDirectory: z.string().default(path.join(ALLOWED_ROOTS.WORKSPACE, "optimized_out"))
 });
 
 const techReportSchema = z.object({

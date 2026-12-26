@@ -1,3 +1,4 @@
+import { ALLOWED_ROOTS } from './security_guard.js';
 import { SecureSandbox } from '../tools/sandbox.js';
 import { ApiGuardMiddleware } from './api_guard_middleware.js';
 import { TraitRegistry } from './trait_registry.js';
@@ -21,7 +22,7 @@ export class RecursiveRealizationEngine {
             const config: RealizationConfig = {
                 taskId: i,
                 buildCommand: 'npm run build',
-                targetFilePath: '/home/elo/workspace/src/active_module.ts'
+                targetFilePath: path.join(ALLOWED_ROOTS.WORKSPACE, 'src', 'active_module.ts')
             };
             const result = await this.executeRealizationLoop(config, taskName);
             if (result.success) {

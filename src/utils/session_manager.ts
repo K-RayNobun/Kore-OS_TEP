@@ -6,10 +6,11 @@ import { ALLOWED_ROOTS, validateAndResolvePath, sanitizeIngestedText } from "./s
 
 /**
  * Ensures a browser session directory exists, is isolated by project,
- * and is strictly locked to the 'elo' user (chmod 700).
+ * and strictly locked to the running user (chmod 700).
  */
 export class SessionManager {
-    private readonly BASE_PATH = '/home/elo/.local/share/browser-context';
+    // Installation-relative: same context root as the security guard.
+    private readonly BASE_PATH = ALLOWED_ROOTS.CONTEXT;
 
     public getSessionDir(missionId: string): string {
         const dir = path.join(this.BASE_PATH, missionId);

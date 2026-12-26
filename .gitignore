@@ -65,3 +65,6 @@ npm-debug.log*
 __pycache__/
 *.pyc
 *.progress
+
+# Runtime tree created by the engine at start-up (workspaces, data, contexts)
+/runtime/

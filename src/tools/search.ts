@@ -4,6 +4,7 @@ import { z } from "zod";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import path from "node:path";
+import { ALLOWED_ROOTS } from "../utils/security_guard.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -23,8 +24,8 @@ const CACHE_TTL_MS = 120000; // 2 minutes
 const DOMAIN_MAP: Record<string, string> = {
   "config": "/etc/elo-state",
   "system": "/etc",
-  "workspace": "/home/elo/workspace",
-  "core": "/home/elo/workspace/src/core",
+  "workspace": ALLOWED_ROOTS.WORKSPACE,
+  "core": path.join(ALLOWED_ROOTS.WORKSPACE, "src", "core"),
   "logs": "/var/log"
 };
 

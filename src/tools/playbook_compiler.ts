@@ -6,7 +6,7 @@ import * as fsSync from "node:fs";
 import path from "node:path";
 import { ALLOWED_ROOTS, validateAndResolvePath, sanitizeIngestedText } from "../utils/security_guard.js";
 
-const USER_DATA_DIR = "/home/elo/.local/share/browser-context";
+const USER_DATA_DIR = ALLOWED_ROOTS.CONTEXT;
 
 /** The mission id becomes part of a file name: anything but a safe identifier character is replaced. */
 export function sanitizeReportId(missionId: string): string {

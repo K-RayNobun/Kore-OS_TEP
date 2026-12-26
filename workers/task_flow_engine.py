@@ -26,9 +26,12 @@ Conformément à la spécification KORE-OS :
   le problème, les solutions potentielles et leurs implications.
 """
 
+import fcntl
 import json
 import os
+import time
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -81,6 +84,50 @@ class TaskFlowEngine:
     # ------------------------------------------------------------------
     # Utilitaires I/O
     # ------------------------------------------------------------------
+    # ------------------------------------------------------------------
+    # Verrou inter-processus : lecture-modification-écriture sous verrou.
+    # Deux workers qui modifient le même fichier en même temps s'écrasaient
+    # mutuellement leurs modifications ; chaque section critique passe ici.
+    # ------------------------------------------------------------------
+    _lock_timeout_s = 10.0
+
+    @contextmanager
+    def _locked(self, path: Path):
+        """Exclusive read-modify-write on `path` across processes.
+
+        Uses a sidecar lock file held with flock for the whole section, so a
+        crashed process releases its lock (the OS closes the descriptor).
+        """
+        lock_path = path.with_name(path.name + ".lock")
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        deadline = time.monotonic() + self._lock_timeout_s
+        with open(lock_path, "a+b") as lock_file:
+            while True:
+                try:
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(f"Impossible d'obtenir le verrou sur {lock_path}")
+                    time.sleep(0.05)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+    def _load_json_or(self, path: Path, default: dict) -> dict:
+        if path.exists():
+            return self._read_json(path)
+        return default
+
+    def _update_json(self, path: Path, default: dict, mutate) -> dict:
+        """Read-modify-write under the inter-process lock, then atomic write."""
+        with self._locked(path):
+            data = self._load_json_or(path, default)
+            result = mutate(data)
+            self._write_json(path, data)
+        return result if result is not None else data
+
     @staticmethod
     def _now() -> str:
         return datetime.now(timezone.utc).isoformat()
@@ -192,10 +239,12 @@ class TaskFlowEngine:
             "historique": [],
         }
 
-        tasks = self._read_json(TASKS_PATH)
-        tasks["taches"].append(task)
-        tasks["compteur_taches"] = tasks.get("compteur_taches", 0) + 1
-        self._write_json(TASKS_PATH, tasks)
+        self._update_json(
+            TASKS_PATH,
+            {"version": "1.0", "taches": [], "compteur_taches": 0},
+            lambda tasks: (tasks["taches"].append(task),
+                           tasks.__setitem__("compteur_taches", tasks.get("compteur_taches", 0) + 1)),
+        )
 
         self._ajouter_historique(task_id, "creation", "Tâche créée, en attente de clarification.")
         self._envoyer_notification(
@@ -223,16 +272,16 @@ class TaskFlowEngine:
         return taches
 
     def update_task(self, task_id: str, updates: dict) -> Optional[dict]:
-        tasks = self._read_json(TASKS_PATH)
-        for i, t in enumerate(tasks["taches"]):
-            if t["id"] == task_id:
-                t.update(updates)
-                t["id"] = task_id
-                t["date_derniere_maj"] = self._now()
-                tasks["taches"][i] = t
-                self._write_json(TASKS_PATH, tasks)
-                return t
-        return None
+        def _apply(tasks):
+            for i, t in enumerate(tasks["taches"]):
+                if t["id"] == task_id:
+                    t.update(updates)
+                    t["id"] = task_id
+                    t["date_derniere_maj"] = self._now()
+                    tasks["taches"][i] = t
+                    return t
+            return None
+        return self._update_json(TASKS_PATH, {"version": "1.0", "taches": [], "compteur_taches": 0}, _apply)
 
     # ------------------------------------------------------------------
     # Étape 1 : Clarification
@@ -544,10 +593,13 @@ class TaskFlowEngine:
             "date_creation": self._now(),
             "lue": False,
         }
-        notifs = self._read_json(NOTIFICATIONS_PATH)
-        notifs["notifications"].append(notif)
-        notifs["compteur_notifications"] = notifs.get("compteur_notifications", 0) + 1
-        self._write_json(NOTIFICATIONS_PATH, notifs)
+        self._update_json(
+            NOTIFICATIONS_PATH,
+            {"version": "1.0", "notifications": [], "compteur_notifications": 0},
+            lambda notifs: (notifs["notifications"].append(notif),
+                            notifs.__setitem__("compteur_notifications",
+                                               notifs.get("compteur_notifications", 0) + 1)),
+        )
         return notif
 
     def list_notifications(self, destinataire: Optional[str] = None, non_lues_seulement: bool = False) -> List[dict]:
@@ -559,13 +611,17 @@ class TaskFlowEngine:
         return notifs
 
     def marquer_notification_lue(self, notif_id: str) -> bool:
-        notifs = self._read_json(NOTIFICATIONS_PATH)
-        for n in notifs["notifications"]:
-            if n["id"] == notif_id:
-                n["lue"] = True
-                self._write_json(NOTIFICATIONS_PATH, notifs)
-                return True
-        return False
+        def _mark(notifs):
+            for n in notifs["notifications"]:
+                if n["id"] == notif_id:
+                    n["lue"] = True
+                    return True
+            return False
+        return self._update_json(
+            NOTIFICATIONS_PATH,
+            {"version": "1.0", "notifications": [], "compteur_notifications": 0},
+            _mark,
+        )
 
     # ------------------------------------------------------------------
     # Historique et workers
@@ -581,14 +637,13 @@ class TaskFlowEngine:
             task.setdefault("historique", []).append(entree)
 
     def _update_worker_statut(self, worker_id: str, statut: str, tache_courante: Optional[str]) -> None:
-        instances = self._read_json(INSTANCES_PATH)
-        for w in instances["instances"]:
-            if w["id"] == worker_id:
-                w["statut"] = statut
-                w["tache_courante"] = tache_courante
-                w["derniere_activite"] = self._now()
-                self._write_json(INSTANCES_PATH, instances)
-                break
+        self._update_json(
+            INSTANCES_PATH,
+            {"version": "1.0", "instances": [], "compteur_instances": 0},
+            lambda instances: [w.update({"statut": statut, "tache_courante": tache_courante,
+                                         "derniere_activite": self._now()})
+                               for w in instances["instances"] if w["id"] == worker_id],
+        )
 
     def get_statistiques(self) -> dict:
         taches = self._read_json(TASKS_PATH).get("taches", [])

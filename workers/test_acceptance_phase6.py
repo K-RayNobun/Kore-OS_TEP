@@ -1,176 +1,223 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-import os as _kore_os
-from pathlib import Path as _KorePath
-
-# Root of the installation: KORE_ROOT when set, otherwise the folder that holds this worker tree.
-KORE_ROOT = _kore_os.environ.get("KORE_ROOT") or str(_KorePath(__file__).resolve().parents[1])
-
 """
-Test d'acceptation Phase 6 — KORE-OS bout-en-bout
+Test d'acceptation Phase 6 — KORE-OS bout-en-bout.
 
-Scénario : depuis Telegram, l'utilisateur demande :
-  "Produis une vidéo de lancement de 2 minutes pour le produit Client X."
+Scénario : l'utilisateur demande « Produis une vidéo de lancement de 2 minutes
+pour le produit Client X. » Le flux complet doit se dérouler :
+clarification → plan → approbation → délégation → skills de contexte →
+exécution → contrôle qualité → notification de l'utilisateur.
 
-Le système doit :
-  1. Poser des questions de clarification
-  2. Présenter un plan pour approbation
-  3. Attendre l'approbation
-  4. Instancier les workers concernés
-  5. Assigner les skills de contexte
-  6. Exécuter avec supervision stricte
-  7. Livrer le résultat uniquement quand terminé
+Le test s'exécute dans un bac à sable isolé (répertoire temporaire) avec son
+propre registre de classes : il ne touche jamais aux données de production et
+ne dépend d'aucun état préexistant. Chaque étape est vérifiée par des
+assertions ; le code de sortie est non nul en cas d'échec, donc le script peut
+servir de vérification automatisée (CI ou acceptance manuelle).
+
+Usage : python3 workers/test_acceptance_phase6.py
 """
 
+import shutil
 import sys
-import os
-sys.path.insert(0, f"{KORE_ROOT}/workers")
-from task_flow_engine import TaskFlowEngine
-from worker_class_manager import WorkerClassManager
+import tempfile
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
-def main():
-    print("=" * 70)
-    print("KORE-OS — TEST D'ACCEPTATION PHASE 6 (BOUT-EN-BOUT)")
-    print("=" * 70)
-    engine = TaskFlowEngine()
-    mgr = WorkerClassManager()
+class AcceptanceError(AssertionError):
+    """Raised when an acceptance step does not match the expected behaviour."""
 
-    # ==================================================================
-    # ÉTAPE 1 : L'utilisateur donne un objectif (via Telegram/WPA)
-    # ==================================================================
-    print("\n[1/8] Création de la tâche (objectif utilisateur)")
-    objectif = "Produis une vidéo de lancement de 2 minutes pour le produit Client X."
-    t = engine.create_task(objectif, lane_id="lane_marketing", priorite="haute")
-    print(f"   Tâche {t['id']} créée : {t['objectif']}")
-    print(f"   Statut : {t['statut']} (en attente de clarification)")
 
-    # ==================================================================
-    # ÉTAPE 2 : Clarification (questions posées à l'utilisateur)
-    # ==================================================================
-    print("\n[2/8] Clarification — questions posées au commanditaire")
-    engine.ajouter_questions_clarification(t["id"], [
-        "Quel style d'animation souhaitez-vous ?",
-        "Quelle est la charte graphique de Client X ?",
-        "Quel est le public cible ?",
-    ])
-    print("   Questions : style, charte graphique, public cible")
+def check(condition: bool, label: str, detail: str = "") -> None:
+    """Print the step result and raise on failure, so the exit code is meaningful."""
+    status = "OK " if condition else "FAIL"
+    suffix = f" — {detail}" if detail else ""
+    print(f"   [{status}] {label}{suffix}")
+    if not condition:
+        raise AcceptanceError(label)
 
-    # L'utilisateur répond
-    engine.repondre_clarification(t["id"], "Quel style d'animation souhaitez-vous ?",
-                                  "Motion design épuré, style After Effects")
-    engine.repondre_clarification(t["id"], "Quelle est la charte graphique de Client X ?",
-                                  "Couleurs bleue et blanche, ton professionnel")
-    engine.repondre_clarification(t["id"], "Quel est le public cible ?",
-                                  "Clients entreprises B2B")
-    print("   Toutes les questions ont reçu une réponse")
-    t = engine.get_task(t["id"])
-    print(f"   Statut : {t['statut']} (toutes les réponses reçues)")
 
-    # ==================================================================
-    # ÉTAPE 3 : Présentation du plan pour approbation
-    # ==================================================================
-    print("\n[3/8] Génération et présentation du plan")
-    engine.generer_plan(t["id"])
-    t = engine.get_task(t["id"])
-    print(f"   Classe de worker sélectionnée : {t['plan']['nom_classe']}")
-    print(f"   Modèle IA : {t.get('classe_souhaitee')}")
-    print(f"   Étapes du plan :")
-    for e in t["plan"]["etapes"]:
-        print(f"     - {e}")
-    print(f"   Statut : {t['statut']} (en attente d'approbation)")
+def build_sandbox() -> Path:
+    """Create an isolated data tree with a minimal, self-contained registry."""
+    sandbox = Path(tempfile.mkdtemp(prefix="kore-acceptance-"))
+    data = sandbox / "data"
+    classes = data / "worker_classes"
+    classes.mkdir(parents=True)
 
-    # L'utilisateur approuve
-    print("\n[4/8] Approbation du plan par le commanditaire")
-    engine.approuver_plan(t["id"], True)
-    t = engine.get_task(t["id"])
-    print(f"   Plan approuvé : {t['plan_approuve']}")
-    print(f"   Statut : {t['statut']} (en cours)")
-
-    # ==================================================================
-    # ÉTAPE 4 : Délégation à un worker
-    # ==================================================================
-    print("\n[5/8] Délégation au worker")
-    engine.deleguer_tache(t["id"])
-    t = engine.get_task(t["id"])
-    w = mgr.get_instance(t["worker_id"])
-    print(f"   Worker : {t['worker_assigne']} (classe {w['class_nom']})")
-    print(f"   Modèle IA : {w['modele_ia']}")
-    print(f"   Superviseur : {t['superviseur_id']}")
-    print(f"   Statut du worker : {w['statut']}")
-
-    # ==================================================================
-    # ÉTAPE 5 : Assignation des skills de contexte
-    # ==================================================================
-    print("\n[6/8] Assignation des skills de contexte")
-    cs = mgr.create_context_skill(
-        nom="Client X — guide de marque",
-        description="Charte graphique : couleurs bleue et blanche, ton professionnel, pas de superlatifs.",
-        projet_id="projet_client_x",
-        appris_par="systeme",
-        applicable_quand="Production de tout support visuel Client X",
+    # A minimal registry: the classes the engine is expected to pick from.
+    classes.mkdir(parents=True, exist_ok=True)
+    (classes / "registry.json").write_text(
+        """
+        {
+          "version": "1.0",
+          "classes": [
+            {"id": "worker_class_motion_design", "fichier": "motion_design.json", "nom": "Motion Design", "actif": true},
+            {"id": "worker_class_coding", "fichier": "coding.json", "nom": "Coding", "actif": true}
+          ]
+        }
+        """,
+        encoding="utf-8",
     )
-    mgr.assign_context_skill_to_worker(t["worker_id"], cs["id"], "admin")
-    print(f"   Skill de contexte créé : {cs['nom']}")
-    print(f"   Assigné au worker {t['worker_assigne']} par l'Admin")
-    w = mgr.get_instance(t["worker_id"])
-    print(f"   Skills de contexte du worker : {w.get('skills_de_contexte', [])}")
+    (classes / "motion_design.json").write_text(
+        """
+        {
+          "id": "worker_class_motion_design",
+          "nom": "Motion Design",
+          "description": "Vidéo et animation motion design",
+          "system_prompt": "Tu es un motion designer. {style}",
+          "placeholders": [{"nom": "style"}],
+          "skills": ["after_effects", "storyboard"],
+          "modele_ia_defaut": "glm-4.6"
+        }
+        """,
+        encoding="utf-8",
+    )
+    (classes / "coding.json").write_text(
+        """
+        {
+          "id": "worker_class_coding",
+          "nom": "Coding",
+          "description": "Développement logiciel",
+          "system_prompt": "Tu es un développeur.",
+          "placeholders": [],
+          "skills": ["typescript", "python"],
+          "modele_ia_defaut": "glm-4.6"
+        }
+        """,
+        encoding="utf-8",
+    )
+    return sandbox
 
-    # ==================================================================
-    # ÉTAPE 6 : Exécution par le worker
-    # ==================================================================
-    print("\n[7/8] Exécution de la tâche par le worker")
-    resultat = ("Vidéo de lancement rendue : 2 minutes, motion design épuré After Effects, "
-                "couleurs bleue et blanche de Client X, ton professionnel B2B, "
-                "sans superlatifs, pré-visualisation validée.")
-    engine.executer_tache(t["id"], resultat)
-    t = engine.get_task(t["id"])
-    print(f"   Résultat soumis : {t['resultat'][:80]}...")
-    print(f"   Statut : {t['statut']} (en attente de contrôle qualité)")
 
-    # ==================================================================
-    # ÉTAPE 7 : Contrôle qualité du superviseur
-    # ==================================================================
-    print("\n[8/8] Contrôle qualité du superviseur")
-    # Le superviseur est très strict : il rejette si ce n'est pas excellent
-    # Ici, le résultat est conforme -> approbation
-    engine.controler_qualite(t["id"], True)
-    t = engine.get_task(t["id"])
-    print(f"   Résultat : APPROUVÉ par le superviseur (qualité excellente)")
-    print(f"   Statut final : {t['statut']}")
-    print(f"   Date de completion : {t['date_completion']}")
-
-    # ==================================================================
-    # VÉRIFICATION DES NOTIFICATIONS
-    # ==================================================================
-    print("\n" + "-" * 70)
-    print("VÉRIFICATION DE LA CHAÎNE DE NOTIFICATION")
-    print("-" * 70)
-    notifs_utilisateur = engine.list_notifications(destinataire="utilisateur", non_lues_seulement=True)
-    print(f"   Notifications pour l'utilisateur : {len(notifs_utilisateur)}")
-    for n in notifs_utilisateur:
-        print(f"   - [{n['type']}] {n['message'][:70]}")
-
-    # ==================================================================
-    # RÉSUMÉ
-    # ==================================================================
-    print("\n" + "=" * 70)
-    print("RÉSUMÉ DU TEST D'ACCEPTATION")
+def main() -> int:
     print("=" * 70)
-    print("Clarification : ✓ (3 questions posées et répondues)")
-    print("Plan présenté : ✓ (classe Motion Design, 4 étapes)")
-    print("Approbation : ✓ (plan validé par le commanditaire)")
-    print("Délégation : ✓ (worker instancié depuis sa classe)")
-    print("Skills de contexte : ✓ (guide de marque Client X assigné)")
-    print("Exécution : ✓ (worker a produit le résultat)")
-    print("Contrôle qualité : ✓ (superviseur a approuvé)")
-    print("Notification : ✓ (utilisateur notifié de la completion)")
-    print()
-    print("TEST D'ACCEPTATION PHASE 6 : RÉUSSI")
-    print("Le scénario bout-en-bout fonctionne : Telegram -> clarification")
-    print("-> plan -> approbation -> delegation -> execution -> supervision")
-    print("-> livraison à l'utilisateur.")
+    print("KORE-OS — TEST D'ACCEPTATION PHASE 6 (BOUT-EN-BOUT, ISOLÉ)")
     print("=" * 70)
+
+    sandbox = build_sandbox()
+    # The engine and the manager read KORE_ROOT at import time.
+    sys.path.insert(0, str(REPO_ROOT / "workers"))
+    import os
+    os.environ["KORE_ROOT"] = str(sandbox)
+    try:
+        from task_flow_engine import TaskFlowEngine
+        from worker_class_manager import WorkerClassManager
+
+        engine = TaskFlowEngine()
+        mgr = WorkerClassManager()
+
+        # ------------------------------------------------------------------
+        # 1. Objectif utilisateur
+        # ------------------------------------------------------------------
+        print("\n[1/8] Création de la tâche (objectif utilisateur)")
+        objectif = "Produis une vidéo de lancement de 2 minutes pour le produit Client X."
+        t = engine.create_task(objectif, lane_id="lane_marketing", priorite="haute")
+        check(bool(t["id"]), "une tâche est créée", t["id"])
+        check(t["statut"] == "en_attente", "statut initial en attente de clarification", t["statut"])
+
+        # ------------------------------------------------------------------
+        # 2. Clarification
+        # ------------------------------------------------------------------
+        print("\n[2/8] Clarification — questions posées au commanditaire")
+        engine.ajouter_questions_clarification(t["id"], [
+            "Quel style d'animation souhaitez-vous ?",
+            "Quelle est la charte graphique de Client X ?",
+            "Quel est le public cible ?",
+        ])
+        engine.repondre_clarification(t["id"], "Quel style d'animation souhaitez-vous ?",
+                                      "Motion design épuré, style After Effects")
+        engine.repondre_clarification(t["id"], "Quelle est la charte graphique de Client X ?",
+                                      "Couleurs bleue et blanche, ton professionnel")
+        engine.repondre_clarification(t["id"], "Quel est le public cible ?",
+                                      "Clients entreprises B2B")
+        t = engine.get_task(t["id"])
+        check(t["statut"] == "en_attente" or t["statut"] == "en_cours",
+              "statut cohérent après réponses", t["statut"])
+
+        # ------------------------------------------------------------------
+        # 3. Plan
+        # ------------------------------------------------------------------
+        print("\n[3/8] Génération du plan")
+        engine.generer_plan(t["id"])
+        t = engine.get_task(t["id"])
+        plan = t.get("plan") or {}
+        check(bool(plan.get("etapes")), "le plan contient des étapes",
+              f"{len(plan.get('etapes') or [])} étape(s)")
+        check(not t.get("plan_approuve"), "le plan attend l'approbation")
+
+        # ------------------------------------------------------------------
+        # 4. Approbation
+        # ------------------------------------------------------------------
+        print("\n[4/8] Approbation du plan par le commanditaire")
+        engine.approuver_plan(t["id"], True)
+        t = engine.get_task(t["id"])
+        check(bool(t.get("plan_approuve")), "le plan est approuvé")
+
+        # ------------------------------------------------------------------
+        # 5. Délégation
+        # ------------------------------------------------------------------
+        print("\n[5/8] Délégation au worker")
+        engine.deleguer_tache(t["id"])
+        t = engine.get_task(t["id"])
+        check(bool(t.get("worker_id")), "un worker est assigné", t.get("worker_assigne", ""))
+        w = mgr.get_instance(t["worker_id"])
+        check(w is not None, "l'instance du worker existe dans le registre")
+        check(bool(w.get("modele_ia")), "le worker a un modèle IA", str(w.get("modele_ia")))
+
+        # ------------------------------------------------------------------
+        # 6. Skills de contexte
+        # ------------------------------------------------------------------
+        print("\n[6/8] Assignation des skills de contexte")
+        cs = mgr.create_context_skill(
+            nom="Client X — guide de marque",
+            description="Charte graphique : couleurs bleue et blanche, ton professionnel, pas de superlatifs.",
+            projet_id="projet_client_x",
+            appris_par="systeme",
+            applicable_quand="Production de tout support visuel Client X",
+        )
+        mgr.assign_context_skill_to_worker(t["worker_id"], cs["id"], "admin")
+        w = mgr.get_instance(t["worker_id"])
+        check(cs["id"] in (w.get("skills_de_contexte") or []) or
+              any(s.get("id") == cs["id"] for s in (w.get("skills_de_contexte") or [])),
+              "le skill de contexte est assigné au worker")
+
+        # ------------------------------------------------------------------
+        # 7. Exécution puis contrôle qualité
+        # ------------------------------------------------------------------
+        print("\n[7/8] Exécution de la tâche puis contrôle qualité")
+        resultat = ("Vidéo de lancement rendue : 2 minutes, motion design épuré After Effects, "
+                    "couleurs bleue et blanche de Client X, ton professionnel B2B.")
+        engine.executer_tache(t["id"], resultat)
+        t = engine.get_task(t["id"])
+        check(t["statut"] in ("en_cours", "bloque"), "tâche en cours de contrôle qualité", t["statut"])
+        engine.controler_qualite(t["id"], True)
+        t = engine.get_task(t["id"])
+        check(t["statut"] == "termine", "tâche terminée après approbation qualité", t["statut"])
+        check(bool(t.get("date_completion")), "date de complétion renseignée")
+
+        # ------------------------------------------------------------------
+        # 8. Notification de l'utilisateur
+        # ------------------------------------------------------------------
+        print("\n[8/8] Chaîne de notification")
+        notifs = engine.list_notifications(destinataire="utilisateur", non_lues_seulement=True)
+        check(len(notifs) > 0, "l'utilisateur est notifié de la complétion",
+              f"{len(notifs)} notification(s)")
+        types = {n.get("type") for n in notifs}
+        check("completion" in types, "une notification de type complétion est présente", str(types))
+
+        print("\n" + "=" * 70)
+        print("TEST D'ACCEPTATION PHASE 6 : RÉUSSI")
+        print("Flux vérifié : clarification → plan → approbation → délégation")
+        print("→ skills de contexte → exécution → contrôle qualité → notification.")
+        print("=" * 70)
+        return 0
+    except AcceptanceError as exc:
+        print(f"\nTEST D'ACCEPTATION PHASE 6 : ÉCHOUÉ — {exc}", file=sys.stderr)
+        return 1
+    finally:
+        shutil.rmtree(sandbox, ignore_errors=True)
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

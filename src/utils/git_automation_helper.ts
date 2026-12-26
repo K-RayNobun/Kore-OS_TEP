@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { ALLOWED_ROOTS } from './security_guard.js';
 
 export interface CommitStats {
     hash: string;
@@ -20,7 +21,7 @@ export class GitAutomationHelper {
     private baseBranch: string | null = null;
 
     constructor(workDir?: string) {
-        this.workDir = path.resolve(workDir || process.env.KORE_WORKSPACE_ROOT || '/home/elo/workspace');
+        this.workDir = path.resolve(workDir || process.env.KORE_WORKSPACE_ROOT || ALLOWED_ROOTS.WORKSPACE);
         this.ensureRepository();
     }
 

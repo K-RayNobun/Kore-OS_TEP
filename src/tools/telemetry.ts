@@ -4,6 +4,7 @@ import os from "node:os";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import crypto from "node:crypto";
+import { ALLOWED_ROOTS } from "../utils/security_guard.js";
 
 // Memory variable to store the hash of our critical paths between tool calls
 let previousStateHash = "";
@@ -77,7 +78,7 @@ export function registerTelemetryTool(server: McpServer) {
         const loadAvg = os.loadavg();
 
         // Target your core Alpine workspace path (fallback to cwd for local dev)
-        const targetPath = process.env.NODE_ENV === "production" ? "/home/elo" : process.cwd();
+        const targetPath = ALLOWED_ROOTS.WORKSPACE;
         
         // Check for state mutations
         const currentStateHash = await getDirectoryStateHash(targetPath);
